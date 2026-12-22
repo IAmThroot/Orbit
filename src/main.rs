@@ -1603,6 +1603,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if n == 4 {
                         if let (Some(sw), Some(aw)) = (sw_weak.upgrade(), aw_weak.upgrade()) {
                             sync_settings(&app, &sw, &aw, &p.borrow(), &s.borrow(), &pr.borrow());
+                            sw.set_settings_page(app.get_settings_page());
                             let _ = sw.show();
                         }
                         return;
