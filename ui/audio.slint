@@ -1,0 +1,64 @@
+import { Button, CheckBox, ComboBox, Slider } from "std-widgets.slint";
+import { Theme, SettingRow } from "theme.slint";
+
+export component AudioWindow inherits Window {
+    title: "Audio & Equalizer";
+    icon: @image-url("../assets/icons/orbit.svg");
+    preferred-width: 400px; preferred-height: 230px;
+    min-width: 340px; min-height: 210px;
+    always-on-top: true;
+
+    in property <[string]> eq-preset-opts;
+    in-out property <int> eq-preset-idx;
+    in-out property <bool> loudness-norm;
+    in-out property <int> primary-audio-delay-ms;
+
+    callback setting-changed(string, int);
+    callback close-requested();
+
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close-requested(); return accept; }
+            reject
+        }
+        Rectangle {
+            background: Theme.panel-bg;
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                Text { text: "Audio & Equalizer"; font-size: 15px; font-weight: 700; }
+                SettingRow {
+                    label: "Equalizer preset";
+                    model: root.eq-preset-opts;
+                    current-index <=> root.eq-preset-idx;
+                    selected(i) => { root.setting-changed("eq-preset", i); }
+                }
+                CheckBox {
+                    text: "Loudness equalization (Night Mode / dynaudnorm)";
+                    checked <=> root.loudness-norm;
+                    toggled => { root.setting-changed("loudness-norm", self.checked ? 1 : 0); }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Audio delay: " + root.primary-audio-delay-ms + " ms"; font-size: 12px; }
+                    Slider {
+                        minimum: -500; maximum: 500;
+                        value: root.primary-audio-delay-ms;
+                        changed(v) => {
+                            root.primary-audio-delay-ms = Math.round(v);
+                            root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms);
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Button { text: "-10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms - 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                        Button { text: "Reset"; clicked => { root.primary-audio-delay-ms = 0; root.setting-changed("primary-audio-delay-ms", 0); } }
+                        Button { text: "+10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms + 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Close"; clicked => { root.close-requested(); } }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+# Build & packaging artifacts
+/target/
+/dist/
+/AppDir/
+/mpv-dev/
+*.iss
+*.AppImage
+*.exe
+*.msi
+*.dll
+*.lib
+*.pdb
+*.so
+*.dylib
+*.zip
+*.7z
+*.tar.gz
+*.log
+
+# Rust / Cargo
+Cargo.rs.bk
+**/*.rs.bk
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

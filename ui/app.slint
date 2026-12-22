@@ -1,0 +1,1072 @@
+import { Button, CheckBox, ComboBox, Slider, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { Theme, PillButton, StatusBadge, SmallBtn, DrawerTab, ListRow, ThumbCard, Icon } from "theme.slint";
+import { SettingsWindow } from "settings.slint";
+import { AudioWindow } from "audio.slint";
+import { CustomMenuBar, CustomDropdown, CustomContextPopup } from "menus.slint";
+export { Theme, SettingsWindow, AudioWindow }
+
+export component App inherits Window {
+    icon: @image-url("../assets/icons/orbit.svg");
+    always-on-top: root.pip-mode;
+    no-frame: root.pip-mode;
+    in property <bool> paused;
+    in property <bool> muted;
+    in-out property <float> volume: 100;
+    in-out property <bool> pip-mode: false;
+    in-out property <bool> show-welcome: true;
+    in-out property <bool> show-stats: false;
+    in property <string> stats-text;
+    property <bool> about: false;
+    in property <string> about-text;
+    in-out property <bool> url;
+    property <bool> capture-menu;
+    property <bool> vr-menu;
+    property <int> settings-page: 0;
+    property <string> hover-hint;
+    property <int> open-menu: 0;
+    property <bool> ctx-open: false;
+    out property <bool> overlay-open: root.open-menu != 0 || root.ctx-open || root.capture-menu || root.vr-menu || root.url || root.help || root.about || root.resume-prompt;
+    property <length> ctx-x;
+    property <length> ctx-y;
+    in-out property <bool> grid-mode: false;
+    in property <[float]> item-progress;
+    in property <[image]> item-thumbs;
+    in property <[bool]> item-has-thumb;
+    title: root.media == "" ? "Orbit" : root.media + " - Orbit";
+    preferred-width: 1180px; preferred-height: 740px;
+    min-width: root.pip-mode ? 240px : 820px;
+    min-height: root.pip-mode ? 135px : 520px;
+    in property <string> media;
+    in property <string> time-text;
+    in property <bool> full;
+    in property <bool> hud-visible: true;
+    in property <string> preview-time-text;
+    in property <string> cur-aspect: "-1";
+    in property <string> cur-crop: "none";
+    in property <image> frame;
+    in property <float> duration: 1;
+    in-out property <float> position;
+    in-out property <int> projection;
+    in-out property <int> layout;
+    in-out property <int> output;
+    in-out property <bool> swap-eyes;
+    in property <string> vr-pill-text: "Flat";
+    in property <float> cam-yaw-norm: 0.5;
+    in property <float> cam-pitch-norm: 0.5;
+    in property <string> cam-fov-text: "132°";
+    in property <[float]> chapter-ticks;
+    in property <[float]> bookmark-ticks;
+    in property <bool> recording;
+    in property <string> rec-time-text;
+    in property <bool> casting;
+    in property <bool> second-audio-on;
+    in property <bool> rtx-vsr-on;
+    in property <string> renderer-badge: "RTX VSR";
+    in property <bool> loading;
+    in property <int> repeat-mode: 0;
+    in property <string> cur-extend: "none";
+    in property <bool> keep-aspect: true;
+    in property <string> vol-osd-text;
+    in property <string> seek-osd-text;
+    in property <string> toast-text;
+    in-out property <float> sub-delay-sec;
+    in property <[string]> recent-items;
+    out property <length> view-x: view.absolute-position.x;
+    out property <length> view-y: view.absolute-position.y;
+    out property <length> view-w: view.width;
+    out property <length> view-h: view.height;
+    in property <[string]> items;
+    in property <[string]> item-subtitles;
+    in property <[string]> item-badges;
+    in property <[bool]> item-is-dir;
+    in property <int> panel;
+    in-out property <string> panel-filter;
+    in property <string> browser-path;
+    in property <int> library-tab;
+    in property <bool> disc-menu;
+    in property <image> preview;
+    in-out property <bool> preview-visible;
+    in-out property <float> preview-x;
+    property <bool> help;
+
+    // Live menu checkmarks & track slots
+    in property <string> cur-speed: "1";
+    in property <bool> cur-sub-vis: true;
+    in property <bool> cur-deint: false;
+    in property <[string]> audio-track-labels;
+    in property <[int]> audio-track-ids;
+    in property <[bool]> audio-track-sel;
+    in property <[string]> audio-dev-opts;
+    in-out property <int> audio-dev-idx;
+    in property <[string]> sub-track-labels;
+    in property <[int]> sub-track-ids;
+    in property <[bool]> sub-track-sel;
+    in property <[string]> gamepad-dev-opts;
+    in property <int> gamepad-idx: -1;
+
+    // Settings models & indices
+    in property <[string]> hwdec-opts;
+    in-out property <int> hwdec-idx;
+    in property <[string]> deint-opts;
+    in-out property <int> deint-idx;
+    in property <[string]> bright-opts;
+    in-out property <int> bright-idx;
+    in property <[string]> contrast-opts;
+    in-out property <int> contrast-idx;
+    in property <[string]> sat-opts;
+    in-out property <int> sat-idx;
+    in property <[string]> sub-scale-opts;
+    in-out property <int> sub-scale-idx;
+    in property <[string]> sub-delay-opts;
+    in-out property <int> sub-delay-idx;
+    in property <[string]> sub-font-opts;
+    in-out property <int> sub-font-idx;
+    in property <[string]> sub-color-opts;
+    in-out property <int> sub-color-idx;
+    in property <[string]> sub-bg-opts;
+    in-out property <int> sub-bg-idx;
+    in property <[string]> second-dev-opts;
+    in-out property <int> second-dev-idx;
+    in-out property <int> second-delay-ms;
+    in property <[string]> theme-opts;
+    in-out property <int> theme-idx;
+    in property <[string]> default-proj-opts;
+    in-out property <int> default-proj-idx;
+    in property <[string]> default-fov-opts;
+    in-out property <int> default-fov-idx;
+    in property <[string]> sens-opts;
+    in-out property <int> sens-idx;
+    in property <[string]> invert-y-opts;
+    in-out property <int> invert-y-idx;
+    in property <[string]> sheet-grid-opts;
+    in-out property <int> sheet-grid-idx;
+    in property <[string]> vsr-mode-opts;
+    in-out property <int> vsr-mode-idx;
+    in property <[string]> vsr-scale-opts;
+    in-out property <int> vsr-scale-idx;
+    in property <[string]> upscaler-opts;
+    in-out property <int> upscaler-idx;
+    in property <string> capture-dir-text;
+    in property <bool> resume-prompt;
+    in property <string> resume-title;
+    in property <string> resume-time-text;
+    in property <[string]> shortcut-ids;
+    in property <[string]> shortcut-labels;
+    in property <[string]> shortcut-keys;
+
+    callback open();
+    callback open-folder();
+    callback action(string);
+    callback shortcut-edited(string, string);
+    callback shortcut-reset();
+    callback resume-choice(int);
+    callback custom-key(string, bool, bool, bool) -> bool;
+    callback enter(string);
+    callback pick(int);
+    callback pick-recent(int);
+    callback row-action(int, string);
+    callback panel-action(string);
+    callback filter-changed(string);
+    callback setting-changed(string, int);
+    callback pause();
+    callback seek(float);
+    callback step(float);
+    callback drag(length, length);
+    callback zoom(length);
+    callback volume-delta(float);
+    callback recenter();
+    callback hover(float);
+    callback user-activity();
+    callback disc-mouse(length, length, bool);
+    callback pip-resize(length, length);
+    callback pip-drag-start();
+
+    public function apply-theme(id: int) {
+        Theme.id = id;
+        Palette.color-scheme = id == 0 ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    init => {
+        root.apply-theme(0);
+    }
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.open-menu != 0) { root.open-menu = 0; }
+                else if (root.ctx-open) { root.ctx-open = false; }
+                else if (root.capture-menu) { root.capture-menu = false; }
+                else if (root.vr-menu) { root.vr-menu = false; }
+                else if (root.url) { root.url = false; }
+                else if (root.help) { root.help = false; }
+                else if (root.pip-mode) { root.action("toggle-pip"); }
+                else if (root.panel != 0) { root.action("panel " + root.panel); }
+                else if (root.full) { root.action("fullscreen"); }
+                return accept;
+            }
+            if (e.modifiers.control && e.text == Key.UpArrow) { root.volume-delta(5); return accept; }
+            if (e.modifiers.control && e.text == Key.DownArrow) { root.volume-delta(-5); return accept; }
+            if (root.disc-menu) {
+                if (e.text == Key.LeftArrow) { root.action("discnav left"); return accept; }
+                if (e.text == Key.RightArrow) { root.action("discnav right"); return accept; }
+                if (e.text == Key.UpArrow) { root.action("discnav up"); return accept; }
+                if (e.text == Key.DownArrow) { root.action("discnav down"); return accept; }
+                if (e.text == Key.Return) { root.action("discnav select"); return accept; }
+                if (e.text == Key.Backspace) { root.action("discnav prev"); return accept; }
+            }
+            if (e.text == Key.Return) { root.action("fullscreen"); return accept; }
+            if (root.projection != 0 && !e.modifiers.shift) {
+                if (e.text == Key.LeftArrow) { root.drag(60px, 0px); return accept; }
+                if (e.text == Key.RightArrow) { root.drag(-60px, 0px); return accept; }
+                if (e.text == Key.UpArrow) { root.drag(0px, 60px); return accept; }
+                if (e.text == Key.DownArrow) { root.drag(0px, -60px); return accept; }
+            }
+            if (e.text == Key.LeftArrow) { root.step(-5); return accept; }
+            if (e.text == Key.RightArrow) { root.step(5); return accept; }
+            if (e.text == " ") { root.pause(); return accept; }
+            if (e.text == ",") { root.action("add sub-pos -2"); return accept; }
+            if (e.text == ".") { root.action("add sub-pos 2"); return accept; }
+            if (e.text == "p" && e.modifiers.alt) { root.action("toggle-pip"); return accept; }
+            if ((e.text == "i" && !e.modifiers.control) || (e.text == "j" && e.modifiers.control)) { root.action("toggle-stats"); return accept; }
+            if (e.text == "/" || (e.modifiers.control && e.text == "l")) { root.url = true; return accept; }
+            if (e.text == "+" || e.text == "=") { root.zoom(50px); return accept; }
+            if (e.text == "-") { root.zoom(-50px); return accept; }
+            if (root.custom-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) { return accept; }
+            reject
+        }
+        VerticalLayout {
+            if !root.pip-mode && (!root.full || root.hud-visible): CustomMenuBar {
+                open-menu <=> root.open-menu;
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                view := Rectangle {
+                    background: black; horizontal-stretch: 1; clip: true;
+                    Image { width: 100%; height: 100%; source: root.frame; }
+                        video-area := TouchArea {
+                            property <length> last-x;
+                            property <length> last-y;
+                            mouse-cursor: root.disc-menu ? pointer
+                                : (root.full && !root.hud-visible ? none
+                                : (root.projection == 0 ? default : (self.pressed ? grabbing : grab)));
+                            pointer-event(e) => {
+                                root.user-activity();
+                                if (e.kind == PointerEventKind.down) {
+                                    root.capture-menu = false;
+                                    root.vr-menu = false;
+                                    root.open-menu = 0;
+                                    if (e.button == PointerEventButton.right && !root.pip-mode) {
+                                        root.ctx-x = self.mouse-x;
+                                        root.ctx-y = self.mouse-y + (root.full && !root.hud-visible ? 0px : 28px);
+                                        root.ctx-open = true;
+                                        return;
+                                    }
+                                    root.ctx-open = false;
+                                    self.last-x = self.mouse-x;
+                                    self.last-y = self.mouse-y;
+                                    keys.focus();
+                                    if (root.disc-menu && e.button == PointerEventButton.left) {
+                                        root.disc-mouse(self.mouse-x, self.mouse-y, true);
+                                    } else if (root.pip-mode && root.projection == 0 && e.button == PointerEventButton.left) {
+                                        root.pip-drag-start();
+                                    }
+                                }
+                            }
+                            moved => {
+                                root.user-activity();
+                                if (root.disc-menu) {
+                                    root.disc-mouse(self.mouse-x, self.mouse-y, false);
+                                } else if (self.pressed && root.projection != 0) {
+                                    root.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                                    self.last-x = self.mouse-x; self.last-y = self.mouse-y;
+                                }
+                            }
+                            double-clicked => {
+                                if (!root.disc-menu) { root.action("fullscreen"); }
+                            }
+                            scroll-event(e) => {
+                                if (!root.disc-menu) {
+                                    if (root.projection != 0 && !e.modifiers.control) {
+                                        root.zoom(e.delta-y);
+                                    } else {
+                                        root.volume-delta(e.delta-y > 0px ? 5 : -5);
+                                    }
+                                }
+                                accept
+                            }
+                        }
+
+                    // Active status badges (top-left)
+                    if root.recording || root.casting || root.second-audio-on || root.rtx-vsr-on: HorizontalLayout {
+                        x: 12px; y: 12px; spacing: 6px;
+                        if root.recording: StatusBadge {
+                            text: "● REC " + root.rec-time-text + "  ■";
+                            bg: #d93025ee;
+                            clickable: true;
+                            clicked => { root.action("stop-recording"); }
+                        }
+                        if root.rtx-vsr-on: StatusBadge { text: root.renderer-badge; bg: #76b900dd; }
+                        if root.casting: StatusBadge { text: "DLNA"; bg: #1e88e5dd; }
+                        if root.second-audio-on: StatusBadge { text: "2nd Audio"; bg: #2e7d32dd; }
+                    }
+
+                    // Toast notification pill (top-center, cropped to text)
+                    if root.toast-text != "": Rectangle {
+                        y: root.vol-osd-text != "" ? 48px : 14px;
+                        width: min(toast-txt.preferred-width + 28px, parent.width - 28px);
+                        x: (parent.width - self.width) / 2;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: #000000dd;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        toast-txt := Text {
+                            x: 14px; width: parent.width - 28px; height: 100%;
+                            text: root.toast-text; color: white; font-size: 12px; font-weight: 500;
+                            vertical-alignment: center; horizontal-alignment: center; overflow: elide;
+                        }
+                    }
+
+                    // Volume OSD pill (top-center, cropped to text)
+                    if root.vol-osd-text != "": Rectangle {
+                        y: 14px;
+                        width: min(vol-txt.preferred-width + 48px, parent.width - 28px);
+                        x: (parent.width - self.width) / 2;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: #000000cc;
+                        Image {
+                            source: root.muted ? @image-url("../assets/icons/ui/volume-mute.svg") : @image-url("../assets/icons/ui/volume.svg");
+                            x: 12px; width: 15px; height: 15px; y: 6px; colorize: white;
+                        }
+                        vol-txt := Text {
+                            x: 33px; width: parent.width - 45px; height: 100%;
+                            text: root.vol-osd-text; color: white; font-size: 12px; font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Seek timestamp OSD pill (top-right, cropped to text)
+                    if root.seek-osd-text != "": Rectangle {
+                        width: min(seek-txt.preferred-width + 28px, parent.width - 28px);
+                        x: (root.projection != 0 && !root.disc-menu && root.media != "")
+                            ? parent.width - self.width - 80px
+                            : parent.width - self.width - 14px;
+                        y: 14px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: #000000cc;
+                        seek-txt := Text {
+                            x: 14px; width: parent.width - 28px; height: 100%;
+                            text: root.seek-osd-text; color: white; font-size: 12px; font-weight: 600;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                    }
+
+                    // Compass / FOV Radar HUD (top-right, VR modes only)
+                    if root.projection != 0 && !root.disc-menu && root.media != "": Rectangle {
+                        x: parent.width - 70px; y: 12px;
+                        width: 58px; height: 58px;
+                        border-radius: 29px;
+                        background: #00000088;
+                        border-width: 1px;
+                        border-color: #ffffff55;
+                        Rectangle { x: 28px; y: 6px; width: 1px; height: 46px; background: #ffffff2a; }
+                        Rectangle { x: 6px; y: 28px; width: 46px; height: 1px; background: #ffffff2a; }
+                        Rectangle {
+                            width: 8px; height: 8px; border-radius: 4px;
+                            background: Theme.accent;
+                            x: clamp(root.cam-yaw-norm * 46px + 2px, 4px, 46px);
+                            y: clamp(root.cam-pitch-norm * 46px + 2px, 4px, 46px);
+                        }
+                        Text {
+                            y: 41px; width: 100%;
+                            horizontal-alignment: center;
+                            font-size: 9px; color: white;
+                            text: root.cam-fov-text;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.recenter(); }
+                        }
+                    }
+
+                    // Media info / Stats overlay (I / Ctrl+J)
+                    if root.show-stats && root.stats-text != "": Rectangle {
+                        x: 12px; y: 44px;
+                        width: 300px; height: 158px;
+                        border-radius: Theme.corner;
+                        background: #000000cc;
+                        border-width: 1px;
+                        border-color: #ffffff33;
+                        VerticalLayout {
+                            padding: 12px; spacing: 4px;
+                            Text { text: "Media Info / Stats"; color: Theme.accent; font-size: 12px; font-weight: 700; }
+                            Text { text: root.stats-text; color: white; font-size: 11px; wrap: word-wrap; }
+                        }
+                    }
+
+                    // Loading indicator pill (streams / playlist loads)
+                    if root.loading: Rectangle {
+                        width: 140px; height: 42px;
+                        border-radius: 21px;
+                        background: #000000cc;
+                        border-width: 1px;
+                        border-color: #ffffff33;
+                        HorizontalLayout {
+                            alignment: center; spacing: 8px;
+                            Rectangle {
+                                width: 14px; height: 14px;
+                                y: (parent.height - 14px) / 2;
+                                border-radius: 7px;
+                                border-width: 2px;
+                                border-color: Theme.accent;
+                                background: transparent;
+                                opacity: 0.45 + 0.55 * abs(sin(animation-tick() / 400ms * 1rad));
+                            }
+                            Text { text: "Loading..."; color: white; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Compact empty-state quick-start welcome surface
+                    if root.media == "" && root.show-welcome: Rectangle {
+                        width: 400px;
+                        height: min(welcome-col.preferred-height, parent.height - 28px);
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Theme.corner;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        welcome-col := VerticalLayout {
+                            padding: 16px; spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px; alignment: center;
+                                Image { source: @image-url("../assets/icons/orbit.svg"); width: 32px; height: 32px; }
+                                Text { text: "Orbit"; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+                            }
+                            Text { text: "Immersive 180°, 360°, and everyday playback."; font-size: 11px; opacity: 0.7; horizontal-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                Button { text: "Open File"; clicked => { root.open(); } }
+                                Button { text: "Stream URL"; clicked => { root.url = true; } }
+                                Button { text: "Open Disc"; clicked => { root.action("discnav menu"); } }
+                            }
+                            if root.recent-items.length > 0: VerticalLayout {
+                                spacing: 2px;
+                                HorizontalLayout {
+                                    Text { text: "Recent"; font-size: 10px; font-weight: 600; opacity: 0.65; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Button { text: "Clear"; clicked => { root.action("clear-history"); } }
+                                }
+                                for r[i] in root.recent-items: Rectangle {
+                                    height: 22px; border-radius: Theme.icon-radius;
+                                    background: rt.has-hover ? Palette.control-background : transparent;
+                                    Text { x: 8px; width: parent.width - 16px; height: 100%; text: r; font-size: 11px; overflow: elide; vertical-alignment: center; }
+                                    rt := TouchArea { clicked => { root.pick-recent(i); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                CheckBox {
+                                    text: "Hide welcome";
+                                    checked: !root.show-welcome;
+                                    toggled => {
+                                        root.show-welcome = !self.checked;
+                                        root.setting-changed("show-welcome", self.checked ? 0 : 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.media == "" && !root.show-welcome: Rectangle {
+                        x: parent.width - self.width - 12px;
+                        y: parent.height - self.height - 12px;
+                        width: 110px; height: 28px;
+                        border-radius: 14px;
+                        background: #000000aa;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Text { text: "Show welcome"; color: white; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.show-welcome = true; root.setting-changed("show-welcome", 1); } }
+                    }
+
+                    // Rounded seek preview card with timestamp
+                    if root.preview-visible && root.media != "": Rectangle {
+                        width: 212px; height: 142px;
+                        x: clamp(root.preview-x * parent.width - 106px, 8px, parent.width - 220px);
+                        y: parent.height - (root.full ? 228px : 150px);
+                        border-radius: Theme.corner;
+                        background: #000000dd;
+                        border-width: 1px;
+                        border-color: #ffffff44;
+                        VerticalLayout {
+                            padding: 6px; spacing: 4px;
+                            Image { source: root.preview; width: 200px; height: 112px; image-fit: contain; }
+                            Text { text: root.preview-time-text; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+                        }
+                    }
+
+                    // Floating Play/Pause button in PiP mode (bottom-center, auto-hides when not hovered)
+                    if root.pip-mode: Rectangle {
+                        width: 44px; height: 44px;
+                        border-radius: 22px;
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 12px;
+                        opacity: (video-area.has-hover || pip-pp.has-hover) ? 1.0 : 0.0;
+                        background: pip-pp.has-hover ? Theme.accent : #000000aa;
+                        border-width: 1px;
+                        border-color: #ffffff44;
+                        animate opacity { duration: 150ms; }
+                        animate background { duration: 120ms; }
+                        Image {
+                            source: root.paused ? @image-url("../assets/icons/ui/play.svg") : @image-url("../assets/icons/ui/pause.svg");
+                            width: 20px; height: 20px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            colorize: white;
+                        }
+                        pip-pp := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pause(); }
+                        }
+                    }
+
+                    // Corner resize grip for frameless PiP window (bottom-right)
+                    if root.pip-mode: Rectangle {
+                        width: 20px; height: 20px;
+                        x: parent.width - self.width;
+                        y: parent.height - self.height;
+                        opacity: (video-area.has-hover || pip-grip.has-hover || pip-grip.pressed) ? 0.9 : 0.0;
+                        animate opacity { duration: 150ms; }
+                        Path {
+                            width: 16px; height: 16px; x: 2px; y: 2px;
+                            stroke: white; stroke-width: 1.5px;
+                            commands: "M 14 4 L 4 14 M 14 9 L 9 14";
+                        }
+                        pip-grip := TouchArea {
+                            property <length> start-x;
+                            property <length> start-y;
+                            mouse-cursor: nwse-resize;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) {
+                                    self.start-x = self.mouse-x;
+                                    self.start-y = self.mouse-y;
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.pip-resize(self.mouse-x - self.start-x, self.mouse-y - self.start-y);
+                                }
+                            }
+                        }
+                    }
+
+                    // Hover tooltip pill (cropped to text)
+                    if !root.pip-mode && root.hover-hint != "": Rectangle {
+                        width: min(hover-txt.preferred-width + 24px, parent.width - 28px);
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - 34px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: #000000cc;
+                        hover-txt := Text {
+                            x: 12px; width: parent.width - 24px; height: 100%;
+                            text: root.hover-hint; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center; overflow: elide;
+                        }
+                    }
+
+                    // Capture quick-menu popover (explicit compact height)
+                    if root.capture-menu: Rectangle {
+                        x: 12px; y: parent.height - 164px;
+                        width: 224px; height: 152px;
+                        border-radius: Theme.corner;
+                        background: Theme.panel-bg;
+                        border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 6px; spacing: 2px;
+                            ListRow { text: "Screenshot (Alt+S)"; clicked => { root.capture-menu = false; root.action("screenshot"); } }
+                            ListRow { text: "Thumbnail sheet (Alt+T)"; clicked => { root.capture-menu = false; root.action("sheet"); } }
+                            ListRow { text: "Record clip (Ctrl+Shift+R)"; clicked => { root.capture-menu = false; root.action("record"); } }
+                            ListRow { text: "Record view (Ctrl+R)"; clicked => { root.capture-menu = false; root.action("record-view"); } }
+                        }
+                    }
+
+                    // VR quick-switcher popover (explicit compact height)
+                    if root.vr-menu: Rectangle {
+                        x: 12px; y: parent.height - 302px;
+                        width: 280px; height: 290px;
+                        border-radius: Theme.corner;
+                        background: Theme.panel-bg;
+                        border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 10px; spacing: 6px;
+                            Text { text: "Projection"; font-size: 11px; font-weight: 600; opacity: 0.7; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton { text: "Flat"; active: root.projection == 0; clicked => { root.projection = 0; } }
+                                PillButton { text: "360°"; active: root.projection == 1; clicked => { root.projection = 1; } }
+                                PillButton { text: "180°"; active: root.projection == 2; clicked => { root.projection = 2; } }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton { text: "Fisheye"; active: root.projection == 3; clicked => { root.projection = 3; } }
+                                PillButton { text: "Cube"; active: root.projection == 4; clicked => { root.projection = 4; } }
+                                PillButton { text: "EAC"; active: root.projection == 6; clicked => { root.projection = 6; } }
+                                PillButton { text: "Cyl"; active: root.projection == 5; clicked => { root.projection = 5; } }
+                            }
+                            Text { text: "Source Layout"; font-size: 11px; font-weight: 600; opacity: 0.7; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton { text: "2D"; active: root.layout == 0; clicked => { root.layout = 0; } }
+                                PillButton { text: "SBS"; active: root.layout == 1; clicked => { root.layout = 1; } }
+                                PillButton { text: "TB"; active: root.layout == 2; clicked => { root.layout = 2; } }
+                            }
+                            Text { text: "Output"; font-size: 11px; font-weight: 600; opacity: 0.7; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton { text: "2D"; active: root.output == 0; clicked => { root.output = 0; } }
+                                PillButton { text: "SBS"; active: root.output == 1; clicked => { root.output = 1; } }
+                                PillButton { text: "TB"; active: root.output == 2; clicked => { root.output = 2; } }
+                                PillButton { text: "Anaglyph"; active: root.output == 3; clicked => { root.output = 3; } }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton {
+                                    text: "Swap L/R Eyes";
+                                    horizontal-stretch: 1;
+                                    active: root.swap-eyes;
+                                    clicked => {
+                                        root.swap-eyes = !root.swap-eyes;
+                                        root.setting-changed("swap-eyes", root.swap-eyes ? 1 : 0);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                PillButton { text: "Recenter (R)"; horizontal-stretch: 1; has-icon: true; icon: @image-url("../assets/icons/ui/recenter.svg"); clicked => { root.recenter(); } }
+                                Text { text: "FOV: " + root.cam-fov-text; font-size: 11px; vertical-alignment: center; opacity: 0.8; }
+                            }
+                        }
+                    }
+                }
+
+                // Unified collapsible right-hand drawer
+                if !root.pip-mode && root.panel != 0 && root.panel != 4: Rectangle {
+                    width: 320px;
+                    background: Theme.panel-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 8px; spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 2px;
+                            DrawerTab { label: "Lib"; icon: @image-url("../assets/icons/ui/library.svg"); active: root.panel == 6; clicked => { root.action("switch-panel 6"); } }
+                            DrawerTab { label: "List"; icon: @image-url("../assets/icons/ui/playlist.svg"); active: root.panel == 1; clicked => { root.action("switch-panel 1"); } }
+                            DrawerTab { label: "Marks"; icon: @image-url("../assets/icons/ui/bookmark.svg"); active: root.panel == 3; clicked => { root.action("switch-panel 3"); } }
+                            DrawerTab { label: "Hist"; icon: @image-url("../assets/icons/ui/history.svg"); active: root.panel == 2; clicked => { root.action("switch-panel 2"); } }
+                            DrawerTab { label: "Cast"; icon: @image-url("../assets/icons/ui/cast.svg"); active: root.panel == 5; clicked => { root.action("switch-panel 5"); } }
+                            SmallBtn { label: "×"; clicked => { root.action("panel " + root.panel); keys.focus(); } }
+                        }
+                        if root.panel == 6: HorizontalLayout {
+                            spacing: 4px;
+                            Button { text: root.library-tab == 0 ? "• Files" : "Files"; clicked => { root.panel-action("lib-tab-files"); } }
+                            Button { text: root.library-tab == 1 ? "• Library" : "Library"; clicked => { root.panel-action("lib-tab-index"); } }
+                            Button { text: root.grid-mode ? "List" : "Grid"; clicked => { root.grid-mode = !root.grid-mode; } }
+                        }
+                        if root.panel == 6 && root.library-tab == 0: VerticalLayout {
+                            spacing: 4px;
+                            Text { text: root.browser-path; font-size: 11px; overflow: elide; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Button { text: "Up"; clicked => { root.panel-action("dir-up"); } }
+                                Button { text: "Home"; clicked => { root.panel-action("dir-home"); } }
+                                Button { text: "+ Lib"; clicked => { root.panel-action("lib-add-folder"); } }
+                            }
+                        }
+                        if root.panel == 6 && root.library-tab == 1: HorizontalLayout {
+                            spacing: 4px;
+                            Button { text: "+ Folder"; clicked => { root.panel-action("lib-add-folder"); } }
+                            Button { text: "Rescan"; clicked => { root.panel-action("lib-rescan"); } }
+                        }
+                        if root.panel == 1: VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Button { text: "+ File"; clicked => { root.panel-action("add-file"); } }
+                                Button { text: "+ Folder"; clicked => { root.panel-action("add-folder"); } }
+                                Button { text: "Clear"; clicked => { root.panel-action("clear"); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Button { text: "Import .m3u8"; clicked => { root.panel-action("import-m3u"); } }
+                                Button { text: "Export .m3u8"; clicked => { root.panel-action("export-m3u"); } }
+                            }
+                        }
+                        if root.panel == 2: HorizontalLayout {
+                            spacing: 4px;
+                            Button { text: "Clear history"; clicked => { root.panel-action("clear"); } }
+                        }
+                        if root.panel == 3: HorizontalLayout {
+                            spacing: 4px;
+                            Button { text: "Add here"; clicked => { root.panel-action("add-bookmark"); } }
+                            Button { text: "Clear"; clicked => { root.panel-action("clear"); } }
+                        }
+                        if root.panel == 1 || root.panel == 2 || root.panel == 3 || (root.panel == 6 && root.library-tab == 1): LineEdit {
+                            placeholder-text: "Filter...";
+                            text <=> root.panel-filter;
+                            edited(t) => { root.filter-changed(t); }
+                        }
+                        if root.panel == 6 && root.grid-mode: ListView {
+                            vertical-stretch: 1;
+                            for item[i] in root.items: ThumbCard {
+                                text: item;
+                                badge: i < root.item-badges.length ? root.item-badges[i] : "";
+                                has-thumb: i < root.item-has-thumb.length && root.item-has-thumb[i];
+                                thumb: i < root.item-thumbs.length ? root.item-thumbs[i] : @image-url("../assets/icons/orbit.svg");
+                                clicked => { root.pick(i); }
+                            }
+                        }
+                        if !(root.panel == 6 && root.grid-mode): ListView {
+                            vertical-stretch: 1;
+                            for item[i] in root.items: ListRow {
+                                text: item;
+                                subtitle: i < root.item-subtitles.length ? root.item-subtitles[i] : "";
+                                badge: i < root.item-badges.length ? root.item-badges[i] : "";
+                                progress: i < root.item-progress.length ? root.item-progress[i] : -1;
+                                has-thumb: i < root.item-has-thumb.length && root.item-has-thumb[i];
+                                thumb: i < root.item-thumbs.length ? root.item-thumbs[i] : @image-url("../assets/icons/orbit.svg");
+                                show-move: root.panel == 1;
+                                show-remove: root.panel == 1 || root.panel == 2 || root.panel == 3;
+                                show-queue: root.panel == 6 && (root.library-tab == 1 || (i < root.item-is-dir.length && !root.item-is-dir[i]));
+                                clicked => { root.pick(i); }
+                                row-action(a) => { root.row-action(i, a); }
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.pip-mode && (!root.full || root.hud-visible): Rectangle {
+                background: root.full ? #121418dd : Theme.bar-bg;
+                border-width: Theme.id == 2 || Theme.id == 3 ? 1px : 0px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: Theme.id == 3 ? 6px : 10px;
+                    spacing: 6px;
+                    // Timeline scrubber with sphere thumb, chapter ticks & bookmark markers
+                    Rectangle {
+                        height: 16px;
+                        Rectangle {
+                            y: 5px; height: 6px; width: 100%;
+                            border-radius: Theme.id == 3 ? 1px : 3px;
+                            background: Theme.seek-track;
+                            Rectangle {
+                                x: 0; height: 100%;
+                                border-radius: Theme.id == 3 ? 1px : 3px;
+                                background: Theme.accent;
+                                width: parent.width * clamp(root.position / root.duration, 0, 1);
+                            }
+                            for ct in root.chapter-ticks: Rectangle {
+                                x: clamp(ct, 0, 1) * parent.width - 1px;
+                                y: 0; width: 2px; height: 100%;
+                                background: #ffffffaa;
+                            }
+                        }
+                        for bt in root.bookmark-ticks: Rectangle {
+                            x: clamp(bt, 0, 1) * parent.width - 3px;
+                            y: 0px; width: 6px; height: 6px;
+                            border-radius: 3px;
+                            background: #ffd54f;
+                        }
+                        // Playhead sphere / thumb
+                        Rectangle {
+                            width: seek-area.has-hover || seek-area.pressed ? 14px : 12px;
+                            height: seek-area.has-hover || seek-area.pressed ? 14px : 12px;
+                            border-radius: self.width / 2;
+                            x: clamp(root.position / root.duration, 0, 1) * parent.width - self.width / 2;
+                            y: 8px - self.height / 2;
+                            background: @radial-gradient(circle, #ffffff 0%, Theme.accent 65%);
+                            border-width: 1px;
+                            border-color: #00000044;
+                        }
+                        seek-area := TouchArea {
+                            y: -4px; height: 24px;
+                            mouse-cursor: pointer;
+                            changed mouse-x => {
+                                if (self.has-hover && root.media != "") {
+                                    root.preview-x = clamp(self.mouse-x / self.width, 0, 1);
+                                    root.preview-visible = true;
+                                    root.hover(root.preview-x);
+                                }
+                                if (self.pressed && root.media != "") {
+                                    root.seek(clamp(self.mouse-x / self.width, 0, 1) * root.duration);
+                                }
+                            }
+                            changed has-hover => { if (!self.has-hover) { root.preview-visible = false; } }
+                            clicked => { if (root.media != "") { root.seek(clamp(self.mouse-x / self.width, 0, 1) * root.duration); } }
+                        }
+                    }
+                    // Bottom control bar: Left (VR, Capture, Drawer) | Center (Back 10s, Prev, Play/Pause, Next, Fwd 10s) | Right (Time, Mute, Vol, Fullscreen)
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: stretch;
+                        // Left tools
+                        HorizontalLayout {
+                            spacing: 4px;
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            PillButton {
+                                text: root.vr-pill-text;
+                                has-icon: true;
+                                show-chevron: true;
+                                icon: @image-url("../assets/icons/ui/vr-headset.svg");
+                                tip: "VR projection & 3D layout";
+                                active: root.vr-menu || root.projection != 0;
+                                clicked => { root.capture-menu = false; root.vr-menu = !root.vr-menu; }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            PillButton {
+                                text: "CC";
+                                min-width: 38px;
+                                active: root.cur-sub-vis;
+                                tip: "Toggle / cycle subtitles";
+                                clicked => { root.action("cycle sub-visibility"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            PillButton {
+                                text: "AUD";
+                                min-width: 42px;
+                                tip: "Cycle audio track";
+                                clicked => { root.action("cycle audio"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/capture.svg");
+                                tip: "Capture (Alt+S / Alt+T / Ctrl+R)";
+                                clicked => { root.vr-menu = false; root.capture-menu = !root.capture-menu; }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/playlist.svg");
+                                tip: "Open / Hide Playlist";
+                                clicked => { root.action("panel 1"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/library.svg");
+                                tip: "Toggle side drawer";
+                                clicked => { root.action(root.panel == 0 ? "panel 1" : "panel " + root.panel); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                        }
+                        // Center transport controls
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: center;
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/rewind.svg");
+                                label: "10s";
+                                tip: "Back 10s (Left)";
+                                clicked => { root.step(-10); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/previous.svg");
+                                tip: "Previous item";
+                                clicked => { root.action("previous"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                primary: true;
+                                icon: root.paused ? @image-url("../assets/icons/ui/play.svg") : @image-url("../assets/icons/ui/pause.svg");
+                                tip: "Play / Pause (Space)";
+                                clicked => { root.pause(); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/next.svg");
+                                tip: "Next item";
+                                clicked => { root.action("next"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Icon {
+                                icon: @image-url("../assets/icons/ui/fast-forward.svg");
+                                label: "10s";
+                                tip: "Forward 10s (Right)";
+                                clicked => { root.step(10); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                        }
+                        // Right: Time, Mute, Volume, Fullscreen
+                        HorizontalLayout {
+                            spacing: 4px;
+                            horizontal-stretch: 1;
+                            alignment: end;
+                            Text { text: root.time-text; vertical-alignment: center; font-size: 12px; }
+                            Icon {
+                                icon: root.muted ? @image-url("../assets/icons/ui/volume-mute.svg") : @image-url("../assets/icons/ui/volume.svg");
+                                tip: "Mute / Unmute (M)";
+                                clicked => { root.action("cycle mute"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                            Slider { width: 92px; maximum: 200; value <=> root.volume; changed(v) => { root.action("set volume " + v); } released => { keys.focus(); } }
+                            Icon {
+                                icon: root.full ? @image-url("../assets/icons/ui/fullscreen-exit.svg") : @image-url("../assets/icons/ui/fullscreen.svg");
+                                tip: "Fullscreen (F)";
+                                clicked => { root.action("fullscreen"); }
+                                hover-tip(t) => { root.hover-hint = t; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.url: Rectangle {
+            background: #000a;
+            TouchArea { clicked => { root.url = false; keys.focus(); } }
+            LineEdit {
+                width: 560px; placeholder-text: "Path or URL: file, folder, .m3u8, ISO, dvd://, bd://";
+                init => { self.focus(); }
+                accepted(t) => { root.url = false; root.enter(t); keys.focus(); }
+            }
+        }
+        if root.resume-prompt: Rectangle {
+            background: #000a;
+            TouchArea { clicked => { root.resume-choice(0); } }
+            Rectangle {
+                width: 400px; height: 170px; border-radius: Theme.corner; background: Theme.panel-bg;
+                border-width: 1px; border-color: Theme.border;
+                VerticalLayout {
+                    padding: 20px; spacing: 12px;
+                    Text { text: "Resume playback?"; font-size: 16px; font-weight: 600; }
+                    Text { text: root.resume-title + "\nSaved position: " + root.resume-time-text; font-size: 12px; overflow: elide; vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: end;
+                        Button { text: "Cancel"; clicked => { root.resume-choice(0); keys.focus(); } }
+                        Button { text: "From start"; clicked => { root.resume-choice(1); keys.focus(); } }
+                        Button { text: "Resume (" + root.resume-time-text + ")"; clicked => { root.resume-choice(2); keys.focus(); } }
+                    }
+                }
+            }
+        }
+        if root.about: Rectangle {
+            background: #000a;
+            TouchArea { clicked => { root.about = false; keys.focus(); } }
+            Rectangle {
+                width: 440px; height: 290px; border-radius: Theme.corner; background: Theme.panel-bg;
+                border-width: 1px; border-color: Theme.border;
+                VerticalLayout {
+                    padding: 20px; spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Image { source: @image-url("../assets/icons/orbit.svg"); width: 48px; height: 48px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: "Orbit"; font-size: 20px; font-weight: 700; }
+                            Text { text: "Version 0.1.0"; font-size: 12px; opacity: 0.7; }
+                        }
+                    }
+                    Text { text: root.about-text; font-size: 12px; wrap: word-wrap; vertical-stretch: 1; }
+                    Text { text: "Releases: https://github.com/IAmThroot/Orbit/releases"; font-size: 11px; color: Theme.accent; }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button { text: "Close"; clicked => { root.about = false; keys.focus(); } }
+                    }
+                }
+            }
+        }
+        if root.help: Rectangle {
+            background: #000a;
+            TouchArea { }
+            Rectangle {
+                width: 470px; height: 360px; border-radius: Theme.corner; background: Theme.panel-bg;
+                border-width: 1px; border-color: Theme.border;
+                VerticalLayout {
+                    padding: 20px; spacing: 12px;
+                    Text { text: "Keyboard shortcuts"; font-size: 18px; font-weight: 600; }
+                    Text { text: "Space: Play / Pause\nArrows: look around (VR) or seek\nShift+Left/Right: seek\nCtrl+Up/Down: volume up / down\nScroll: zoom (VR) or volume (Flat)   Ctrl+Scroll: volume (VR)\n+ and -: zoom   R: recenter   F: fullscreen   M: mute\nAlt+S: screenshot   Alt+T: thumbnail sheet\nCtrl+R: record view   Ctrl+Shift+R: record source clip\nB: add bookmark (saves camera angle)\nRight-click video: full context menu\nEsc: close popover/drawer or exit fullscreen"; vertical-stretch: 1; }
+                    Button { text: "Close"; clicked => { root.help = false; keys.focus(); } }
+                }
+            }
+        }
+        if root.open-menu != 0 && !root.pip-mode: CustomDropdown {
+            open-menu: root.open-menu;
+            recording: root.recording;
+            panel: root.panel;
+            pip-mode: root.pip-mode;
+            show-stats: root.show-stats;
+            cur-speed: root.cur-speed;
+            repeat-mode: root.repeat-mode;
+            muted: root.muted;
+            cur-sub-vis: root.cur-sub-vis;
+            full: root.full;
+            cur-deint: root.cur-deint;
+            cur-aspect: root.cur-aspect;
+            cur-crop: root.cur-crop;
+            cur-extend: root.cur-extend;
+            keep-aspect: root.keep-aspect;
+            projection: root.projection;
+            layout: root.layout;
+            output: root.output;
+            swap-eyes: root.swap-eyes;
+            upscaler-idx: root.upscaler-idx;
+            vsr-mode-idx: root.vsr-mode-idx;
+            sub-scale-idx: root.sub-scale-idx;
+            sub-color-idx: root.sub-color-idx;
+            sub-bg-idx: root.sub-bg-idx;
+            audio-track-labels: root.audio-track-labels;
+            audio-track-ids: root.audio-track-ids;
+            audio-track-sel: root.audio-track-sel;
+            audio-dev-opts: root.audio-dev-opts;
+            audio-dev-idx: root.audio-dev-idx;
+            sub-track-labels: root.sub-track-labels;
+            sub-track-ids: root.sub-track-ids;
+            sub-track-sel: root.sub-track-sel;
+            gamepad-dev-opts: root.gamepad-dev-opts;
+            gamepad-idx: root.gamepad-idx;
+            close => { root.open-menu = 0; keys.focus(); }
+            open-file => { root.open(); }
+            open-url => { root.url = true; }
+            open-folder => { root.open-folder(); }
+            action(a) => { root.action(a); }
+            pause => { root.pause(); }
+            step(t) => { root.step(t); }
+            volume-delta(d) => { root.volume-delta(d); }
+            recenter => { root.recenter(); }
+            setting-changed(k, i) => { root.setting-changed(k, i); }
+            set-projection(p) => { root.projection = p; }
+            set-layout(l) => { root.layout = l; }
+            set-output(o) => { root.output = o; }
+            toggle-swap-eyes => { root.swap-eyes = !root.swap-eyes; root.setting-changed("swap-eyes", root.swap-eyes ? 1 : 0); }
+            open-settings(pg) => { root.settings-page = pg; root.action("panel 4"); }
+            open-help => { root.help = true; }
+            open-about => { root.action("refresh-about"); root.about = true; }
+        }
+        if root.ctx-open && !root.pip-mode: CustomContextPopup {
+            pos-x: root.ctx-x;
+            pos-y: root.ctx-y;
+            paused: root.paused;
+            muted: root.muted;
+            full: root.full;
+            pip-mode: root.pip-mode;
+            show-stats: root.show-stats;
+            recording: root.recording;
+            cur-sub-vis: root.cur-sub-vis;
+            projection: root.projection;
+            swap-eyes: root.swap-eyes;
+            close => { root.ctx-open = false; keys.focus(); }
+            open-file => { root.open(); }
+            open-url => { root.url = true; }
+            pause-toggle => { root.pause(); }
+            action(a) => { root.action(a); }
+            recenter => { root.recenter(); }
+            set-projection(p) => { root.projection = p; }
+            toggle-swap-eyes => { root.swap-eyes = !root.swap-eyes; root.setting-changed("swap-eyes", root.swap-eyes ? 1 : 0); }
+            open-settings(pg) => { root.settings-page = pg; root.action("panel 4"); }
+            open-help => { root.help = true; }
+        }
+    }
+}
+

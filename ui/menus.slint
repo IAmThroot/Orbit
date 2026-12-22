@@ -1,0 +1,372 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme, CMenuBtn, CMenuItem, CMenuSep } from "theme.slint";
+
+export component CustomMenuBar inherits Rectangle {
+    in-out property <int> open-menu: 0;
+    callback close-all();
+    height: 28px;
+    background: Theme.bar-bg;
+    border-width: 0px;
+    Rectangle {
+        y: parent.height - 1px; width: 100%; height: 1px;
+        background: Theme.border;
+        opacity: 0.5;
+    }
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 6px; spacing: 2px;
+        alignment: start;
+        CMenuBtn { label: "File"; active: root.open-menu == 1; clicked => { root.open-menu = root.open-menu == 1 ? 0 : 1; } hovered => { if (root.open-menu != 0) { root.open-menu = 1; } } }
+        CMenuBtn { label: "View"; active: root.open-menu == 2; clicked => { root.open-menu = root.open-menu == 2 ? 0 : 2; } hovered => { if (root.open-menu != 0) { root.open-menu = 2; } } }
+        CMenuBtn { label: "Playback"; active: root.open-menu == 3; clicked => { root.open-menu = root.open-menu == 3 ? 0 : 3; } hovered => { if (root.open-menu != 0) { root.open-menu = 3; } } }
+        CMenuBtn { label: "Audio"; active: root.open-menu == 4; clicked => { root.open-menu = root.open-menu == 4 ? 0 : 4; } hovered => { if (root.open-menu != 0) { root.open-menu = 4; } } }
+        CMenuBtn { label: "Subtitle"; active: root.open-menu == 5; clicked => { root.open-menu = root.open-menu == 5 ? 0 : 5; } hovered => { if (root.open-menu != 0) { root.open-menu = 5; } } }
+        CMenuBtn { label: "Video"; active: root.open-menu == 6; clicked => { root.open-menu = root.open-menu == 6 ? 0 : 6; } hovered => { if (root.open-menu != 0) { root.open-menu = 6; } } }
+        CMenuBtn { label: "VR"; active: root.open-menu == 7; clicked => { root.open-menu = root.open-menu == 7 ? 0 : 7; } hovered => { if (root.open-menu != 0) { root.open-menu = 7; } } }
+        CMenuBtn { label: "Theme"; active: root.open-menu == 8; clicked => { root.open-menu = root.open-menu == 8 ? 0 : 8; } hovered => { if (root.open-menu != 0) { root.open-menu = 8; } } }
+        CMenuBtn { label: "Tools"; active: root.open-menu == 9; clicked => { root.open-menu = root.open-menu == 9 ? 0 : 9; } hovered => { if (root.open-menu != 0) { root.open-menu = 9; } } }
+    }
+}
+
+export component CustomDropdown inherits Rectangle {
+    in property <int> open-menu;
+    in property <bool> recording;
+    in property <int> panel;
+    in property <bool> pip-mode;
+    in property <bool> show-stats;
+    in property <string> cur-speed;
+    in property <int> repeat-mode;
+    in property <bool> muted;
+    in property <bool> cur-sub-vis;
+    in property <bool> full;
+    in property <bool> cur-deint;
+    in property <string> cur-aspect;
+    in property <string> cur-crop;
+    in property <string> cur-extend;
+    in property <bool> keep-aspect;
+    in property <int> projection;
+    in property <int> layout;
+    in property <int> output;
+    in property <bool> swap-eyes;
+    in property <int> upscaler-idx;
+    in property <int> vsr-mode-idx;
+    in property <int> sub-scale-idx;
+    in property <int> sub-color-idx;
+    in property <int> sub-bg-idx;
+    in property <[string]> audio-track-labels;
+    in property <[int]> audio-track-ids;
+    in property <[bool]> audio-track-sel;
+    in property <[string]> audio-dev-opts;
+    in property <int> audio-dev-idx;
+    in property <[string]> sub-track-labels;
+    in property <[int]> sub-track-ids;
+    in property <[bool]> sub-track-sel;
+    in property <[string]> gamepad-dev-opts;
+    in property <int> gamepad-idx: -1;
+
+    callback close();
+    callback open-file();
+    callback open-url();
+    callback open-folder();
+    callback action(string);
+    callback pause();
+    callback step(float);
+    callback volume-delta(float);
+    callback recenter();
+    callback setting-changed(string, int);
+    callback set-projection(int);
+    callback set-layout(int);
+    callback set-output(int);
+    callback toggle-swap-eyes();
+    callback open-settings(int);
+    callback open-help();
+    callback open-about();
+
+    // Backdrop click-outside to close
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        x: root.open-menu == 1 ? 6px
+         : root.open-menu == 2 ? 44px
+         : root.open-menu == 3 ? 90px
+         : root.open-menu == 4 ? 156px
+         : root.open-menu == 5 ? 206px
+         : root.open-menu == 6 ? 268px
+         : root.open-menu == 7 ? 318px
+         : root.open-menu == 8 ? 354px
+         : 410px;
+        y: 28px;
+        width: 244px;
+        height: min(dd-content.preferred-height + 10px, parent.height - 44px);
+        border-radius: Theme.id == 3 ? 3px : 8px;
+        background: Theme.panel-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000066;
+        drop-shadow-offset-y: 4px;
+        clip: true;
+
+        ScrollView {
+            dd-content := VerticalLayout {
+                padding: 5px; spacing: 1px;
+                if root.open-menu == 1: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Open File..."; shortcut: "O"; clicked => { root.close(); root.open-file(); } }
+                    CMenuItem { label: "Open URL..."; shortcut: "/"; clicked => { root.close(); root.open-url(); } }
+                    CMenuItem { label: "Open Folder..."; shortcut: "Alt+O"; clicked => { root.close(); root.open-folder(); } }
+                    CMenuItem { label: "Open Disc..."; shortcut: "Alt+D"; clicked => { root.close(); root.action("discnav menu"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Screenshot"; shortcut: "Alt+S"; clicked => { root.close(); root.action("screenshot"); } }
+                    CMenuItem { label: "Thumbnail sheet"; shortcut: "Alt+T"; clicked => { root.close(); root.action("sheet"); } }
+                    CMenuItem { label: "Record view"; shortcut: "Ctrl+R"; checked: root.recording; clicked => { root.close(); root.action("record-view"); } }
+                    CMenuItem { label: "Record source clip"; shortcut: "Ctrl+Shift+R"; clicked => { root.close(); root.action("record"); } }
+                }
+                if root.open-menu == 2: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Library & Files"; checked: root.panel == 6; clicked => { root.close(); root.action("panel 6"); } }
+                    CMenuItem { label: "Playlist"; checked: root.panel == 1; clicked => { root.close(); root.action("panel 1"); } }
+                    CMenuItem { label: "Bookmarks"; checked: root.panel == 3; clicked => { root.close(); root.action("panel 3"); } }
+                    CMenuItem { label: "History"; checked: root.panel == 2; clicked => { root.close(); root.action("panel 2"); } }
+                    CMenuItem { label: "Cast to device"; checked: root.panel == 5; clicked => { root.close(); root.action("panel 5"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Picture-in-Picture"; shortcut: "Alt+P"; checked: root.pip-mode; clicked => { root.close(); root.action("toggle-pip"); } }
+                    CMenuItem { label: "Media Info / Stats"; shortcut: "I"; checked: root.show-stats; clicked => { root.close(); root.action("toggle-stats"); } }
+                }
+                if root.open-menu == 3: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Play / Pause"; shortcut: "Space"; clicked => { root.close(); root.pause(); } }
+                    CMenuItem { label: "Previous"; clicked => { root.close(); root.action("previous"); } }
+                    CMenuItem { label: "Next"; clicked => { root.close(); root.action("next"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Slower (0.8×)"; clicked => { root.close(); root.action("multiply speed 0.8"); } }
+                    CMenuItem { label: "Faster (1.25×)"; clicked => { root.close(); root.action("multiply speed 1.25"); } }
+                    CMenuItem { label: "Speed 0.5×"; checked: root.cur-speed == "0.5"; clicked => { root.close(); root.action("set speed 0.5"); } }
+                    CMenuItem { label: "Speed 1×"; checked: root.cur-speed == "1"; clicked => { root.close(); root.action("set speed 1"); } }
+                    CMenuItem { label: "Speed 1.5×"; checked: root.cur-speed == "1.5"; clicked => { root.close(); root.action("set speed 1.5"); } }
+                    CMenuItem { label: "Speed 2×"; checked: root.cur-speed == "2"; clicked => { root.close(); root.action("set speed 2"); } }
+                    CMenuItem { label: "Speed 2.5×"; checked: root.cur-speed == "2.5"; clicked => { root.close(); root.action("set speed 2.5"); } }
+                    CMenuItem { label: "Speed 4×"; checked: root.cur-speed == "4"; clicked => { root.close(); root.action("set speed 4"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Repeat Off"; checked: root.repeat-mode == 0; clicked => { root.close(); root.action("repeat off"); } }
+                    CMenuItem { label: "Repeat One"; checked: root.repeat-mode == 1; clicked => { root.close(); root.action("repeat one"); } }
+                    CMenuItem { label: "Repeat All"; checked: root.repeat-mode == 2; clicked => { root.close(); root.action("repeat all"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Skip -30 s"; clicked => { root.close(); root.step(-30); } }
+                    CMenuItem { label: "Skip -10 s"; clicked => { root.close(); root.step(-10); } }
+                    CMenuItem { label: "Skip +10 s"; clicked => { root.close(); root.step(10); } }
+                    CMenuItem { label: "Skip +30 s"; clicked => { root.close(); root.step(30); } }
+                    CMenuItem { label: "Skip +60 s"; clicked => { root.close(); root.step(60); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Disc menu"; clicked => { root.close(); root.action("discnav menu"); } }
+                    CMenuItem { label: "Add bookmark"; shortcut: "B"; clicked => { root.close(); root.action("bookmark"); } }
+                }
+                if root.open-menu == 4: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Next audio track"; clicked => { root.close(); root.action("cycle audio"); } }
+                    for lbl[i] in root.audio-track-labels: CMenuItem {
+                        label: lbl;
+                        checked: i < root.audio-track-sel.length && root.audio-track-sel[i];
+                        clicked => { root.close(); root.action("set aid " + root.audio-track-ids[i]); }
+                    }
+                    CMenuSep { }
+                    Text { text: "  Output device"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    for dev[i] in root.audio-dev-opts: CMenuItem {
+                        label: dev;
+                        checked: root.audio-dev-idx == i;
+                        clicked => { root.close(); root.setting-changed("primary-device", i); }
+                    }
+                    CMenuSep { }
+                    CMenuItem { label: "Mute / unmute"; shortcut: "M"; checked: root.muted; clicked => { root.close(); root.action("cycle mute"); } }
+                    CMenuItem { label: "Volume up (+5%)"; shortcut: "Ctrl+Up"; clicked => { root.close(); root.volume-delta(5); } }
+                    CMenuItem { label: "Volume down (-5%)"; shortcut: "Ctrl+Down"; clicked => { root.close(); root.volume-delta(-5); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Equalizer & Loudness..."; clicked => { root.close(); root.action("open-audio-win"); } }
+                    CMenuItem { label: "Audio & Sync settings..."; clicked => { root.close(); root.open-settings(3); } }
+                }
+                if root.open-menu == 5: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Load subtitle file..."; clicked => { root.close(); root.action("open-sub"); } }
+                    CMenuItem { label: "Next subtitle track"; clicked => { root.close(); root.action("cycle sub"); } }
+                    CMenuItem { label: "Show subtitles"; checked: root.cur-sub-vis; clicked => { root.close(); root.action("cycle sub-visibility"); } }
+                    CMenuItem { label: "Disable subtitles"; clicked => { root.close(); root.action("set sid no"); } }
+                    for lbl[i] in root.sub-track-labels: CMenuItem {
+                        label: lbl;
+                        checked: i < root.sub-track-sel.length && root.sub-track-sel[i];
+                        clicked => { root.close(); root.action("set sid " + root.sub-track-ids[i]); }
+                    }
+                    CMenuSep { }
+                    CMenuItem { label: "Delay -0.5 s"; clicked => { root.close(); root.action("add sub-delay -0.5"); } }
+                    CMenuItem { label: "Delay +0.5 s"; clicked => { root.close(); root.action("add sub-delay 0.5"); } }
+                    CMenuItem { label: "Reset delay (0 s)"; clicked => { root.close(); root.action("set sub-delay 0"); } }
+                    CMenuItem { label: "Move up"; shortcut: ","; clicked => { root.close(); root.action("add sub-pos -2"); } }
+                    CMenuItem { label: "Move down"; shortcut: "."; clicked => { root.close(); root.action("add sub-pos 2"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Size 0.5×"; checked: root.sub-scale-idx == 0; clicked => { root.close(); root.setting-changed("sub-scale", 0); } }
+                    CMenuItem { label: "Size 0.75×"; checked: root.sub-scale-idx == 1; clicked => { root.close(); root.setting-changed("sub-scale", 1); } }
+                    CMenuItem { label: "Size 1×"; checked: root.sub-scale-idx == 2; clicked => { root.close(); root.setting-changed("sub-scale", 2); } }
+                    CMenuItem { label: "Size 1.5×"; checked: root.sub-scale-idx == 4; clicked => { root.close(); root.setting-changed("sub-scale", 4); } }
+                    CMenuItem { label: "Size 2×"; checked: root.sub-scale-idx == 5; clicked => { root.close(); root.setting-changed("sub-scale", 5); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Color: White"; checked: root.sub-color-idx == 0; clicked => { root.close(); root.setting-changed("sub-color", 0); } }
+                    CMenuItem { label: "Color: Yellow"; checked: root.sub-color-idx == 3; clicked => { root.close(); root.setting-changed("sub-color", 3); } }
+                    CMenuItem { label: "BG: Transparent"; checked: root.sub-bg-idx == 0; clicked => { root.close(); root.setting-changed("sub-bg", 0); } }
+                    CMenuItem { label: "BG: Translucent"; checked: root.sub-bg-idx == 3; clicked => { root.close(); root.setting-changed("sub-bg", 3); } }
+                    CMenuItem { label: "Subtitle settings..."; clicked => { root.close(); root.open-settings(1); } }
+                }
+                if root.open-menu == 6: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Fullscreen"; shortcut: "F / Enter"; checked: root.full; clicked => { root.close(); root.action("fullscreen"); } }
+                    CMenuItem { label: "Deinterlace"; checked: root.cur-deint; clicked => { root.close(); root.action("cycle deinterlace"); } }
+                    CMenuSep { }
+                    Text { text: "  Aspect Ratio"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Auto"; checked: root.cur-aspect == "-1"; clicked => { root.close(); root.action("aspect -1"); } }
+                    CMenuItem { label: "4:3"; checked: root.cur-aspect == "4:3"; clicked => { root.close(); root.action("aspect 4:3"); } }
+                    CMenuItem { label: "16:9"; checked: root.cur-aspect == "16:9"; clicked => { root.close(); root.action("aspect 16:9"); } }
+                    CMenuItem { label: "16:10"; checked: root.cur-aspect == "16:10"; clicked => { root.close(); root.action("aspect 16:10"); } }
+                    CMenuItem { label: "2.35:1"; checked: root.cur-aspect == "2.35:1"; clicked => { root.close(); root.action("aspect 2.35:1"); } }
+                    CMenuItem { label: "Stretch (Keep AR)"; checked: root.keep-aspect; clicked => { root.close(); root.action("keepaspect yes"); } }
+                    CMenuItem { label: "Stretch to Fill"; checked: !root.keep-aspect; clicked => { root.close(); root.action("keepaspect no"); } }
+                    CMenuSep { }
+                    Text { text: "  Extend / Crop"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Extend 16:9"; checked: root.cur-extend == "16:9"; clicked => { root.close(); root.action("extend 16:9"); } }
+                    CMenuItem { label: "Extend 4:3"; checked: root.cur-extend == "4:3"; clicked => { root.close(); root.action("extend 4:3"); } }
+                    CMenuItem { label: "Extend +20 px"; clicked => { root.close(); root.action("extend-px 20"); } }
+                    CMenuItem { label: "Crop 16:9"; checked: root.cur-crop == "16:9"; clicked => { root.close(); root.action("crop 16:9"); } }
+                    CMenuItem { label: "Crop 4:3"; checked: root.cur-crop == "4:3"; clicked => { root.close(); root.action("crop 4:3"); } }
+                    CMenuItem { label: "Crop -20 px"; clicked => { root.close(); root.action("extend-px -20"); } }
+                    CMenuSep { }
+                    Text { text: "  Rotate / Flip"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Rotate 90°"; clicked => { root.close(); root.action("set video-rotate 90"); } }
+                    CMenuItem { label: "Rotate 180°"; clicked => { root.close(); root.action("set video-rotate 180"); } }
+                    CMenuItem { label: "Flip Horizontal"; clicked => { root.close(); root.action("toggle-hflip"); } }
+                    CMenuItem { label: "Flip Vertical"; clicked => { root.close(); root.action("toggle-vflip"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Reset Video Position"; clicked => { root.close(); root.action("reset-video"); } }
+                    CMenuSep { }
+                    Text { text: "  Upscaler"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Off"; checked: root.upscaler-idx == 0; clicked => { root.close(); root.setting-changed("upscaler", 0); } }
+                    CMenuItem { label: "Sharp (ewa_lanczossharp)"; checked: root.upscaler-idx == 1; clicked => { root.close(); root.setting-changed("upscaler", 1); } }
+                    CMenuItem { label: "CAS Sharpen (GLSL)"; checked: root.upscaler-idx == 4; clicked => { root.close(); root.setting-changed("upscaler", 4); } }
+                    CMenuItem { label: "Deband + Sharpen (GLSL)"; checked: root.upscaler-idx == 5; clicked => { root.close(); root.setting-changed("upscaler", 5); } }
+                }
+                if root.open-menu == 7: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Flat"; checked: root.projection == 0; clicked => { root.close(); root.set-projection(0); } }
+                    CMenuItem { label: "360°"; checked: root.projection == 1; clicked => { root.close(); root.set-projection(1); } }
+                    CMenuItem { label: "180°"; checked: root.projection == 2; clicked => { root.close(); root.set-projection(2); } }
+                    CMenuItem { label: "Fisheye 180°"; checked: root.projection == 3; clicked => { root.close(); root.set-projection(3); } }
+                    CMenuItem { label: "Cubemap 3×2"; checked: root.projection == 4; clicked => { root.close(); root.set-projection(4); } }
+                    CMenuItem { label: "Cylindrical"; checked: root.projection == 5; clicked => { root.close(); root.set-projection(5); } }
+                    CMenuItem { label: "EAC 3×2 (YouTube)"; checked: root.projection == 6; clicked => { root.close(); root.set-projection(6); } }
+                    CMenuSep { }
+                    CMenuItem { label: "2D source"; checked: root.layout == 0; clicked => { root.close(); root.set-layout(0); } }
+                    CMenuItem { label: "Side-by-side source"; checked: root.layout == 1; clicked => { root.close(); root.set-layout(1); } }
+                    CMenuItem { label: "Top-bottom source"; checked: root.layout == 2; clicked => { root.close(); root.set-layout(2); } }
+                    CMenuSep { }
+                    CMenuItem { label: "2D output"; checked: root.output == 0; clicked => { root.close(); root.set-output(0); } }
+                    CMenuItem { label: "Side-by-side output"; checked: root.output == 1; clicked => { root.close(); root.set-output(1); } }
+                    CMenuItem { label: "Top-bottom output"; checked: root.output == 2; clicked => { root.close(); root.set-output(2); } }
+                    CMenuItem { label: "Anaglyph output"; checked: root.output == 3; clicked => { root.close(); root.set-output(3); } }
+                    CMenuSep { }
+                    CMenuItem { label: "Swap L/R Eyes"; checked: root.swap-eyes; clicked => { root.close(); root.toggle-swap-eyes(); } }
+                    CMenuItem { label: "Recenter view"; shortcut: "R"; clicked => { root.close(); root.recenter(); } }
+                }
+                if root.open-menu == 8: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Dark"; checked: Theme.id == 0; clicked => { root.close(); root.setting-changed("theme", 0); } }
+                    CMenuItem { label: "Light"; checked: Theme.id == 1; clicked => { root.close(); root.setting-changed("theme", 1); } }
+                    CMenuItem { label: "Aero"; checked: Theme.id == 2; clicked => { root.close(); root.setting-changed("theme", 2); } }
+                    CMenuItem { label: "VLC-like"; checked: Theme.id == 3; clicked => { root.close(); root.setting-changed("theme", 3); } }
+                }
+                if root.open-menu == 9: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Settings..."; clicked => { root.close(); root.open-settings(0); } }
+                    CMenuItem { label: "Keyboard shortcuts"; clicked => { root.close(); root.open-help(); } }
+                    CMenuSep { }
+                    Text { text: "  Gamepad"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Off"; checked: root.gamepad-idx == -1; clicked => { root.close(); root.action("gamepad-off"); } }
+                    for dev[i] in root.gamepad-dev-opts: CMenuItem {
+                        label: dev;
+                        checked: root.gamepad-idx == i;
+                        clicked => { root.close(); root.action("gamepad-select " + i); }
+                    }
+                    if root.gamepad-dev-opts.length == 0: Text { text: "  No gamepads found"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Rescan devices"; clicked => { root.close(); root.action("gamepad-rescan"); } }
+                    CMenuSep { }
+                    CMenuItem { label: "About Orbit"; clicked => { root.close(); root.open-about(); } }
+                }
+            }
+        }
+    }
+}
+
+export component CustomContextPopup inherits Rectangle {
+    in property <length> pos-x;
+    in property <length> pos-y;
+    in property <bool> paused;
+    in property <bool> muted;
+    in property <bool> full;
+    in property <bool> pip-mode;
+    in property <bool> show-stats;
+    in property <bool> recording;
+    in property <bool> cur-sub-vis;
+    in property <int> projection;
+    in property <bool> swap-eyes;
+    callback close();
+    callback open-file();
+    callback open-url();
+    callback pause-toggle();
+    callback action(string);
+    callback recenter();
+    callback set-projection(int);
+    callback toggle-swap-eyes();
+    callback open-settings(int);
+    callback open-help();
+
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        x: clamp(root.pos-x, 8px, parent.width - 236px);
+        y: clamp(root.pos-y, 8px, parent.height - self.height - 8px);
+        width: 228px;
+        height: min(ctx-content.preferred-height + 10px, parent.height - 24px);
+        border-radius: Theme.id == 3 ? 3px : 8px;
+        background: Theme.panel-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000066;
+        drop-shadow-offset-y: 4px;
+        clip: true;
+
+        ScrollView {
+            ctx-content := VerticalLayout {
+                padding: 5px; spacing: 1px;
+                CMenuItem { label: root.paused ? "Play" : "Pause"; shortcut: "Space"; clicked => { root.close(); root.pause-toggle(); } }
+                CMenuItem { label: "Open File..."; shortcut: "O"; clicked => { root.close(); root.open-file(); } }
+                CMenuItem { label: "Open URL..."; shortcut: "/"; clicked => { root.close(); root.open-url(); } }
+                CMenuSep { }
+                CMenuItem { label: "Equalizer & Loudness..."; clicked => { root.close(); root.action("open-audio-win"); } }
+                CMenuItem { label: "Mute / unmute"; shortcut: "M"; checked: root.muted; clicked => { root.close(); root.action("cycle mute"); } }
+                CMenuItem { label: "Show subtitles"; checked: root.cur-sub-vis; clicked => { root.close(); root.action("cycle sub-visibility"); } }
+                CMenuSep { }
+                CMenuItem { label: "VR: Flat"; checked: root.projection == 0; clicked => { root.close(); root.set-projection(0); } }
+                CMenuItem { label: "VR: 180°"; checked: root.projection == 2; clicked => { root.close(); root.set-projection(2); } }
+                CMenuItem { label: "VR: 360°"; checked: root.projection == 1; clicked => { root.close(); root.set-projection(1); } }
+                CMenuItem { label: "Swap L/R Eyes"; checked: root.swap-eyes; clicked => { root.close(); root.toggle-swap-eyes(); } }
+                CMenuItem { label: "Recenter view"; shortcut: "R"; clicked => { root.close(); root.recenter(); } }
+                CMenuSep { }
+                CMenuItem { label: "Screenshot"; shortcut: "Alt+S"; clicked => { root.close(); root.action("screenshot"); } }
+                CMenuItem { label: "Record view"; shortcut: "Ctrl+R"; checked: root.recording; clicked => { root.close(); root.action("record-view"); } }
+                CMenuItem { label: "Reset Video Position"; clicked => { root.close(); root.action("reset-video"); } }
+                CMenuSep { }
+                CMenuItem { label: "Picture-in-Picture"; shortcut: "Alt+P"; checked: root.pip-mode; clicked => { root.close(); root.action("toggle-pip"); } }
+                CMenuItem { label: "Media Info / Stats"; shortcut: "I"; checked: root.show-stats; clicked => { root.close(); root.action("toggle-stats"); } }
+                CMenuItem { label: "Fullscreen"; shortcut: "F"; checked: root.full; clicked => { root.close(); root.action("fullscreen"); } }
+                CMenuSep { }
+                CMenuItem { label: "Settings..."; clicked => { root.close(); root.open-settings(0); } }
+                CMenuItem { label: "Keyboard shortcuts"; clicked => { root.close(); root.open-help(); } }
+            }
+        }
+    }
+}

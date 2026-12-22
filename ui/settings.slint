@@ -1,0 +1,299 @@
+import { Button, CheckBox, ComboBox, Slider, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, SettingRow, NavItem } from "theme.slint";
+
+export component SettingsWindow inherits Window {
+    title: "Orbit Settings";
+    icon: @image-url("../assets/icons/orbit.svg");
+    preferred-width: 720px; preferred-height: 520px;
+    min-width: 620px; min-height: 440px;
+    in-out property <int> settings-page: 0;
+    in property <[string]> hwdec-opts;
+    in-out property <int> hwdec-idx;
+    in property <[string]> deint-opts;
+    in-out property <int> deint-idx;
+    in property <[string]> bright-opts;
+    in-out property <int> bright-idx;
+    in property <[string]> contrast-opts;
+    in-out property <int> contrast-idx;
+    in property <[string]> sat-opts;
+    in-out property <int> sat-idx;
+    in property <[string]> sub-scale-opts;
+    in-out property <int> sub-scale-idx;
+    in-out property <float> sub-delay-sec;
+    in property <[string]> sub-font-opts;
+    in-out property <int> sub-font-idx;
+    in property <[string]> sub-color-opts;
+    in-out property <int> sub-color-idx;
+    in property <[string]> sub-bg-opts;
+    in-out property <int> sub-bg-idx;
+    in property <[string]> audio-dev-opts;
+    in-out property <int> audio-dev-idx;
+    in property <[string]> second-dev-opts;
+    in-out property <int> second-dev-idx;
+    in-out property <int> second-delay-ms;
+    in property <[string]> eq-preset-opts;
+    in-out property <int> eq-preset-idx;
+    in-out property <bool> loudness-norm;
+    in-out property <int> primary-audio-delay-ms;
+    in-out property <bool> tls-verify-off;
+    in-out property <string> stream-ua;
+    in-out property <string> stream-proxy;
+    in-out property <string> stream-referer;
+    in property <[string]> theme-opts;
+    in-out property <int> theme-idx;
+    in property <[string]> default-proj-opts;
+    in-out property <int> default-proj-idx;
+    in property <[string]> default-fov-opts;
+    in-out property <int> default-fov-idx;
+    in property <[string]> sens-opts;
+    in-out property <int> sens-idx;
+    in property <[string]> invert-y-opts;
+    in-out property <int> invert-y-idx;
+    in property <[string]> fisheye-fov-opts;
+    in-out property <int> fisheye-fov-idx;
+    in-out property <bool> swap-eyes;
+    in-out property <float> vr-roll;
+    in-out property <float> vr-ipd;
+    in property <[string]> sheet-grid-opts;
+    in-out property <int> sheet-grid-idx;
+    in property <[string]> vsr-mode-opts;
+    in-out property <int> vsr-mode-idx;
+    in property <[string]> vsr-scale-opts;
+    in-out property <int> vsr-scale-idx;
+    in property <[string]> renderer-opts;
+    in-out property <int> renderer-idx;
+    in property <[string]> upscaler-opts;
+    in-out property <int> upscaler-idx;
+    in property <string> capture-dir-text;
+    in-out property <bool> clear-history-on-exit;
+    in-out property <bool> show-welcome: true;
+    in property <[string]> shortcut-ids;
+    in property <[string]> shortcut-labels;
+    in property <[string]> shortcut-keys;
+
+    callback action(string);
+    callback setting-changed(string, int);
+    callback shortcut-edited(string, string);
+    callback shortcut-reset();
+    callback stream-opt-edited(string, string);
+    callback close-requested();
+
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close-requested(); return accept; }
+            reject
+        }
+        Rectangle {
+            background: Theme.panel-bg;
+            VerticalLayout {
+                padding: 16px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    vertical-stretch: 1;
+                    // Left sidebar card
+                    Rectangle {
+                        width: 195px;
+                        border-radius: Theme.corner;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 10px; spacing: 4px;
+                            Text { text: "Settings"; font-size: 16px; font-weight: 700; height: 28px; vertical-alignment: center; }
+                            NavItem { text: "General & Appearance"; has-icon: true; icon: @image-url("../assets/icons/ui/theme.svg"); active: root.settings-page == 0; clicked => { root.settings-page = 0; } }
+                            NavItem { text: "Video & Hardware"; has-icon: true; icon: @image-url("../assets/icons/ui/hardware.svg"); active: root.settings-page == 1; clicked => { root.settings-page = 1; } }
+                            NavItem { text: "VR Projections"; has-icon: true; icon: @image-url("../assets/icons/ui/vr-headset.svg"); active: root.settings-page == 2; clicked => { root.settings-page = 2; } }
+                            NavItem { text: "Audio & Sync"; has-icon: true; icon: @image-url("../assets/icons/ui/audio.svg"); active: root.settings-page == 3; clicked => { root.settings-page = 3; } }
+                            NavItem { text: "Capture & Casting"; has-icon: true; icon: @image-url("../assets/icons/ui/capture.svg"); active: root.settings-page == 4; clicked => { root.settings-page = 4; } }
+                            NavItem { text: "Shortcuts"; has-icon: true; icon: @image-url("../assets/icons/ui/keyboard.svg"); active: root.settings-page == 5; clicked => { root.settings-page = 5; } }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+                    // Main content card
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Theme.corner;
+                        background: Theme.card-bg;
+                        border-width: 1px; border-color: Theme.border;
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                if root.settings-page == 0: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "General & Appearance"; font-size: 16px; font-weight: 600; }
+                                    SettingRow { label: "Theme"; model: root.theme-opts; current-index <=> root.theme-idx; selected(i) => { root.setting-changed("theme", i); } }
+                                    CheckBox {
+                                        text: "Clear history automatically on exit";
+                                        checked <=> root.clear-history-on-exit;
+                                        toggled => { root.setting-changed("clear-history-exit", self.checked ? 1 : 0); }
+                                    }
+                                    CheckBox {
+                                        text: "Show welcome menu on opening page";
+                                        checked <=> root.show-welcome;
+                                        toggled => { root.setting-changed("show-welcome", self.checked ? 1 : 0); }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                                if root.settings-page == 1: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "Video & Hardware"; font-size: 16px; font-weight: 600; }
+                                    SettingRow { label: "Hardware decoding"; model: root.hwdec-opts; current-index <=> root.hwdec-idx; selected(i) => { root.setting-changed("hwdec", i); } }
+                                    SettingRow { label: "Renderer"; model: root.renderer-opts; current-index <=> root.renderer-idx; selected(i) => { root.setting-changed("renderer", i); } }
+                                    SettingRow { label: "Deinterlace"; model: root.deint-opts; current-index <=> root.deint-idx; selected(i) => { root.setting-changed("deinterlace", i); } }
+                                    SettingRow { label: "Upscaler (Linux / GL)"; model: root.upscaler-opts; current-index <=> root.upscaler-idx; selected(i) => { root.setting-changed("upscaler", i); } }
+                                    SettingRow { label: "RTX VSR (Windows)"; model: root.vsr-mode-opts; current-index <=> root.vsr-mode-idx; selected(i) => { root.setting-changed("rtx-vsr", i); } }
+                                    SettingRow { label: "RTX VSR scale"; model: root.vsr-scale-opts; current-index <=> root.vsr-scale-idx; selected(i) => { root.setting-changed("rtx-vsr-scale", i); } }
+                                    SettingRow { label: "Brightness"; model: root.bright-opts; current-index <=> root.bright-idx; selected(i) => { root.setting-changed("brightness", i); } }
+                                    SettingRow { label: "Contrast"; model: root.contrast-opts; current-index <=> root.contrast-idx; selected(i) => { root.setting-changed("contrast", i); } }
+                                    SettingRow { label: "Saturation"; model: root.sat-opts; current-index <=> root.sat-idx; selected(i) => { root.setting-changed("saturation", i); } }
+                                    SettingRow { label: "Subtitle size"; model: root.sub-scale-opts; current-index <=> root.sub-scale-idx; selected(i) => { root.setting-changed("sub-scale", i); } }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Subtitle delay: " + Math.round(root.sub-delay-sec * 10) / 10 + " s"; font-size: 13px; }
+                                        Slider {
+                                            minimum: -10; maximum: 10;
+                                            value <=> root.sub-delay-sec;
+                                            changed(v) => { root.action("set sub-delay " + Math.round(v * 10) / 10); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            Button { text: "-0.5s"; clicked => { root.sub-delay-sec = clamp(root.sub-delay-sec - 0.5, -10, 10); root.action("set sub-delay " + root.sub-delay-sec); } }
+                                            Button { text: "-0.1s"; clicked => { root.sub-delay-sec = clamp(root.sub-delay-sec - 0.1, -10, 10); root.action("set sub-delay " + root.sub-delay-sec); } }
+                                            Button { text: "Reset"; clicked => { root.sub-delay-sec = 0; root.action("set sub-delay 0"); } }
+                                            Button { text: "+0.1s"; clicked => { root.sub-delay-sec = clamp(root.sub-delay-sec + 0.1, -10, 10); root.action("set sub-delay " + root.sub-delay-sec); } }
+                                            Button { text: "+0.5s"; clicked => { root.sub-delay-sec = clamp(root.sub-delay-sec + 0.5, -10, 10); root.action("set sub-delay " + root.sub-delay-sec); } }
+                                        }
+                                    }
+                                    SettingRow { label: "Subtitle font"; model: root.sub-font-opts; current-index <=> root.sub-font-idx; selected(i) => { root.setting-changed("sub-font", i); } }
+                                    SettingRow { label: "Subtitle color"; model: root.sub-color-opts; current-index <=> root.sub-color-idx; selected(i) => { root.setting-changed("sub-color", i); } }
+                                    SettingRow { label: "Subtitle background"; model: root.sub-bg-opts; current-index <=> root.sub-bg-idx; selected(i) => { root.setting-changed("sub-bg", i); } }
+                                }
+                                if root.settings-page == 2: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "VR Projections"; font-size: 16px; font-weight: 600; }
+                                    SettingRow { label: "Default projection"; model: root.default-proj-opts; current-index <=> root.default-proj-idx; selected(i) => { root.setting-changed("default-projection", i); } }
+                                    SettingRow { label: "Default FOV"; model: root.default-fov-opts; current-index <=> root.default-fov-idx; selected(i) => { root.setting-changed("default-fov", i); } }
+                                    SettingRow { label: "Fisheye angle"; model: root.fisheye-fov-opts; current-index <=> root.fisheye-fov-idx; selected(i) => { root.setting-changed("fisheye-fov", i); } }
+                                    SettingRow { label: "Mouse sensitivity"; model: root.sens-opts; current-index <=> root.sens-idx; selected(i) => { root.setting-changed("mouse-sens", i); } }
+                                    SettingRow { label: "Invert Y-axis"; model: root.invert-y-opts; current-index <=> root.invert-y-idx; selected(i) => { root.setting-changed("invert-y", i); } }
+                                    CheckBox {
+                                        text: "Swap Left / Right eyes (3D)";
+                                        checked <=> root.swap-eyes;
+                                        toggled => { root.setting-changed("swap-eyes", self.checked ? 1 : 0); }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        Text { text: "Roll correction: " + Math.round(root.vr-roll) + "°"; font-size: 13px; }
+                                        Slider { minimum: -45; maximum: 45; value <=> root.vr-roll; changed(v) => { root.action("set-vr-roll " + Math.round(v)); } }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        Text { text: "Stereo IPD / convergence: " + Math.round(root.vr-ipd * 1000) + "‰"; font-size: 13px; }
+                                        Slider { minimum: -0.05; maximum: 0.05; value <=> root.vr-ipd; changed(v) => { root.action("set-vr-ipd " + v); } }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                                if root.settings-page == 3: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "Audio & Sync"; font-size: 16px; font-weight: 600; }
+                                    SettingRow { label: "Primary audio output"; model: root.audio-dev-opts; current-index <=> root.audio-dev-idx; selected(i) => { root.setting-changed("primary-device", i); } }
+                                    SettingRow { label: "Equalizer preset"; model: root.eq-preset-opts; current-index <=> root.eq-preset-idx; selected(i) => { root.setting-changed("eq-preset", i); } }
+                                    CheckBox {
+                                        text: "Loudness normalization (Night Mode / dynaudnorm)";
+                                        checked <=> root.loudness-norm;
+                                        toggled => { root.setting-changed("loudness-norm", self.checked ? 1 : 0); }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Primary audio delay: " + root.primary-audio-delay-ms + " ms"; font-size: 13px; }
+                                        Slider {
+                                            minimum: -500; maximum: 500;
+                                            value: root.primary-audio-delay-ms;
+                                            changed(v) => { root.primary-audio-delay-ms = Math.round(v); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px; alignment: start;
+                                            Button { text: "-10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms - 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                                            Button { text: "Reset"; clicked => { root.primary-audio-delay-ms = 0; root.setting-changed("primary-audio-delay-ms", 0); } }
+                                            Button { text: "+10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms + 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                                        }
+                                    }
+                                    SettingRow { label: "Second audio device"; model: root.second-dev-opts; current-index <=> root.second-dev-idx; selected(i) => { root.setting-changed("second-device", i); } }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Second audio delay: " + root.second-delay-ms + " ms"; font-size: 13px; }
+                                        Slider {
+                                            minimum: -500; maximum: 500;
+                                            value: root.second-delay-ms;
+                                            changed(v) => { root.second-delay-ms = Math.round(v); root.setting-changed("second-delay-ms", root.second-delay-ms); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            Button { text: "-10 ms"; clicked => { root.second-delay-ms = clamp(root.second-delay-ms - 10, -500, 500); root.setting-changed("second-delay-ms", root.second-delay-ms); } }
+                                            Button { text: "Reset"; clicked => { root.second-delay-ms = 0; root.setting-changed("second-delay-ms", 0); } }
+                                            Button { text: "+10 ms"; clicked => { root.second-delay-ms = clamp(root.second-delay-ms + 10, -500, 500); root.setting-changed("second-delay-ms", root.second-delay-ms); } }
+                                        }
+                                    }
+                                }
+                                if root.settings-page == 4: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "Capture & Casting"; font-size: 16px; font-weight: 600; }
+                                    Text { text: "Save folder: " + root.capture-dir-text; font-size: 12px; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Button { text: "Choose folder..."; clicked => { root.action("pick-capture-dir"); } }
+                                        Button { text: "Reset to Videos"; clicked => { root.action("reset-capture-dir"); } }
+                                    }
+                                    SettingRow { label: "Thumbnail sheet grid"; model: root.sheet-grid-opts; current-index <=> root.sheet-grid-idx; selected(i) => { root.setting-changed("sheet-grid", i); } }
+                                    Text { text: "Online Streams / IPTV"; font-size: 14px; font-weight: 600; }
+                                    CheckBox {
+                                        text: "Disable TLS certificate verification (use at your own risk)";
+                                        checked <=> root.tls-verify-off;
+                                        toggled => { root.setting-changed("tls-verify-off", self.checked ? 1 : 0); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "User-Agent"; width: 85px; font-size: 12px; vertical-alignment: center; }
+                                        LineEdit { horizontal-stretch: 1; text <=> root.stream-ua; placeholder-text: "Custom HTTP User-Agent"; accepted(v) => { root.stream-opt-edited("stream-ua", v); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "HTTP Proxy"; width: 85px; font-size: 12px; vertical-alignment: center; }
+                                        LineEdit { horizontal-stretch: 1; text <=> root.stream-proxy; placeholder-text: "http://host:port"; accepted(v) => { root.stream-opt-edited("stream-proxy", v); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Referer"; width: 85px; font-size: 12px; vertical-alignment: center; }
+                                        LineEdit { horizontal-stretch: 1; text <=> root.stream-referer; placeholder-text: "https://..."; accepted(v) => { root.stream-opt-edited("stream-referer", v); } }
+                                    }
+                                }
+                                if root.settings-page == 5: VerticalLayout {
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        Text { text: "Keyboard Shortcuts"; font-size: 16px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Button { text: "Reset defaults"; clicked => { root.shortcut-reset(); } }
+                                    }
+                                    Text { text: "Edit bindings using formats like: f, alt+s, ctrl+r, ctrl+shift+r, /"; font-size: 11px; opacity: 0.7; }
+                                    for id[i] in root.shortcut-ids: HorizontalLayout {
+                                        spacing: 10px;
+                                        Text { text: root.shortcut-labels[i]; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
+                                        LineEdit {
+                                            width: 150px;
+                                            text: root.shortcut-keys[i];
+                                            accepted(v) => { root.shortcut-edited(id, v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Close"; clicked => { root.close-requested(); } }
+                }
+            }
+        }
+    }
+}

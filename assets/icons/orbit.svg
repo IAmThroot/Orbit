@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#24364f"/>
+      <stop offset="0.55" stop-color="#131c29"/>
+      <stop offset="1" stop-color="#0a0f17"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="128" cy="128" r="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4cc2ff" stop-opacity="0.30"/>
+      <stop offset="0.55" stop-color="#4cc2ff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#4cc2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ringFront" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2f9fe0"/>
+      <stop offset="0.5" stop-color="#6fd5ff"/>
+      <stop offset="1" stop-color="#a9e9ff"/>
+    </linearGradient>
+    <linearGradient id="ringBack" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1d5c8c"/>
+      <stop offset="0.5" stop-color="#2b83be"/>
+      <stop offset="1" stop-color="#3d9ddb"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#eafaff"/>
+      <stop offset="0.45" stop-color="#8fe1ff"/>
+      <stop offset="1" stop-color="#3bb0ef"/>
+    </linearGradient>
+    <linearGradient id="edgeTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3aa7e6"/>
+      <stop offset="1" stop-color="#2277b3"/>
+    </linearGradient>
+    <linearGradient id="edgeBottom" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f6ea6"/>
+      <stop offset="1" stop-color="#144a74"/>
+    </linearGradient>
+    <radialGradient id="sat" cx="0.35" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#bfefff"/>
+      <stop offset="1" stop-color="#4cc2ff"/>
+    </radialGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <clipPath id="tile">
+      <rect x="10" y="10" width="236" height="236" rx="52"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded-square tile -->
+  <rect x="10" y="10" width="236" height="236" rx="52" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <circle cx="128" cy="128" r="104" fill="url(#glow)"/>
+  </g>
+  <rect x="11" y="11" width="234" height="234" rx="51" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2"/>
+
+  <!-- Orbit ring: back half -->
+  <g transform="rotate(-22 128 132)" fill="none" stroke-linecap="round">
+    <path d="M 36 132 A 92 38 0 0 1 220 132" stroke="url(#ringBack)" stroke-width="8" opacity="0.75"/>
+  </g>
+
+  <!-- 3D play prism -->
+  <g>
+    <!-- extruded top face -->
+    <path d="M 104 102 L 118 111 L 172 141 L 158 132 Z" fill="url(#edgeTop)"/>
+    <!-- extruded lower face -->
+    <path d="M 158 132 L 172 141 L 118 171 L 104 162 Z" fill="url(#edgeBottom)"/>
+    <!-- front face with rounded corners -->
+    <path d="M 104 102 L 104 162 L 158 132 Z" fill="url(#face)" stroke="url(#face)" stroke-width="11" stroke-linejoin="round"/>
+    <!-- crisp edge highlight -->
+    <path d="M 107 106 L 107 158 L 154 132 Z" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Orbit ring: front half (passes in front of the prism) -->
+  <g transform="rotate(-22 128 132)" fill="none" stroke-linecap="round">
+    <path d="M 36 132 A 92 38 0 0 0 220 132" stroke="#4cc2ff" stroke-opacity="0.55" stroke-width="15" filter="url(#soft)"/>
+    <path d="M 36 132 A 92 38 0 0 0 220 132" stroke="url(#ringFront)" stroke-width="9"/>
+  </g>
+
+  <!-- Satellite dot on the ring -->
+  <circle cx="211" cy="99" r="12" fill="#4cc2ff" opacity="0.4" filter="url(#soft)"/>
+  <circle cx="211" cy="99" r="8" fill="url(#sat)" stroke="#0b1420" stroke-width="2"/>
+</svg>
