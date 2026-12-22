@@ -1,0 +1,306 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  linux-appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libmpv-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libdbus-1-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libfuse2 \
+            pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Download pinned appimagetool
+        env:
+          APPIMAGETOOL_TAG: "${{ vars.APPIMAGETOOL_TAG != '' && vars.APPIMAGETOOL_TAG || 'continuous' }}"
+          APPIMAGETOOL_SHA256: "${{ vars.APPIMAGETOOL_SHA256 != '' && vars.APPIMAGETOOL_SHA256 || 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03' }}"
+        run: |
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_TAG/appimagetool-x86_64.AppImage"
+          printf '%s  appimagetool\n' "$APPIMAGETOOL_SHA256" | sha256sum -c -
+          chmod +x appimagetool
+          sudo mv appimagetool /usr/local/bin/appimagetool
+
+      - name: Assemble and build AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          ARCH: x86_64
+        run: |
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps dist
+          install -m 755 target/release/orbit AppDir/usr/bin/orbit
+
+          # Bundle libmpv and its non-system/non-GPU-driver dependencies so the AppImage
+          # runs on distros with a different libmpv SONAME or without libmpv installed.
+          python3 - << 'PY'
+          import os, re, shutil, subprocess
+
+          EXCLUDE = (
+              "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
+              "libgcc_s.so", "libstdc++.so", "ld-linux", "libresolv.so",
+              "libGL", "libEGL", "libGLES", "libOpenGL", "libvulkan", "libdrm", "libgbm",
+              "libwayland", "libX", "libxcb", "libxkbcommon", "libICE", "libSM",
+              "libdbus", "libsystemd", "libudev", "libasound", "libpulse", "libpipewire",
+              "libjack", "libfontconfig", "libfreetype", "libharfbuzz", "libfribidi",
+              "libglib", "libgobject", "libgio", "libgmodule", "libgtk", "libgdk",
+              "libpango", "libcairo", "libexpat", "libz.so", "libbz2.so", "liblzma.so",
+              "libmount", "libblkid", "libpcre2", "libselinux", "libuuid", "libffi",
+              "libzstd", "libgmp", "libgpg-error",
+          )
+
+          seen = set()
+          queue = ["target/release/orbit"]
+          while queue:
+              cur = queue.pop(0)
+              out = subprocess.check_output(["ldd", cur], text=True, stderr=subprocess.DEVNULL)
+              for line in out.splitlines():
+                  m = re.search(r"=>\s+(/\S+)", line)
+                  if not m:
+                      continue
+                  path = m.group(1)
+                  name = os.path.basename(path)
+                  if name in seen or any(name.startswith(p) for p in EXCLUDE):
+                      continue
+                  seen.add(name)
+                  if os.path.exists(path):
+                      dst = os.path.join("AppDir/usr/lib", name)
+                      shutil.copy2(path, dst)
+                      queue.append(path)
+          print(f"Bundled {len(seen)} libraries into AppDir/usr/lib")
+          PY
+
+          cat > AppDir/orbit.desktop << 'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Orbit
+          GenericName=VR & 3D Media Player
+          Comment=Watch VR 180°, 360° and 3D video on an ordinary screen
+          Exec=orbit %F
+          Icon=orbit
+          StartupWMClass=orbit
+          Terminal=false
+          Categories=AudioVideo;Video;Player;
+          MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-mpegurl;video/mp2t;audio/mpeg;audio/flac;audio/mp4;application/vnd.apple.mpegurl;
+          EOF
+          cp AppDir/orbit.desktop AppDir/usr/share/applications/orbit.desktop
+          cp assets/icons/orbit.svg AppDir/orbit.svg
+          cp assets/icons/orbit.svg AppDir/usr/share/icons/hicolor/scalable/apps/orbit.svg
+
+          cat > AppDir/AppRun << 'EOF'
+          #!/usr/bin/env sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export SLINT_BACKEND=winit
+          export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          exec "$HERE/usr/bin/orbit" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          appimagetool AppDir dist/Orbit-x86_64.AppImage
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-linux-appimage
+          path: dist/Orbit-*.AppImage
+
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install pinned libmpv dev build
+        shell: pwsh
+        env:
+          MPV_WINBUILD_TAG: "${{ vars.MPV_WINBUILD_TAG != '' && vars.MPV_WINBUILD_TAG || '20261210' }}"
+        run: |
+          $mpvDir = Join-Path $PWD "mpv-dev"
+          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
+          $api = Invoke-RestMethod "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/tags/$env:MPV_WINBUILD_TAG"
+          $asset = $api.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-v3-.*\.7z$" } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $api.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-.*\.7z$" } | Select-Object -First 1
+          }
+          if (-not $asset) { throw "Could not find mpv-dev x86_64 asset." }
+          $archive = Join-Path $mpvDir $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          7z x $archive "-o$mpvDir" -y
+          $dll = Get-ChildItem $mpvDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if ($dll -and $dll.DirectoryName -ne $mpvDir) {
+            Copy-Item $dll.FullName -Destination $mpvDir -Force
+          }
+          $libFile = Get-ChildItem $mpvDir -Recurse -Filter "mpv.lib" | Select-Object -First 1
+          if ($libFile) {
+            if ($libFile.DirectoryName -ne $mpvDir) {
+              Copy-Item $libFile.FullName -Destination $mpvDir -Force
+            }
+          } else {
+            $libExe = Get-ChildItem "C:\Program Files\Microsoft Visual Studio","C:\Program Files (x86)\Microsoft Visual Studio" -Recurse -Filter "lib.exe" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match "Hostx64\\x64\\lib\.exe$" } |
+              Select-Object -First 1
+            if (-not $libExe) {
+              throw "MSVC Hostx64\x64 lib.exe not found"
+            }
+            $defFile = Get-ChildItem $mpvDir -Recurse -Filter "*.def" | Select-Object -First 1
+            if (-not $defFile) {
+              $dumpbin = Join-Path $libExe.DirectoryName "dumpbin.exe"
+              $exports = & $dumpbin /EXPORTS "$mpvDir\libmpv-2.dll" | ForEach-Object {
+                if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\S+)') { $matches[1] }
+              }
+              if (-not $exports) {
+                throw "Failed to extract mpv_* exports from libmpv-2.dll"
+              }
+              $generatedDef = Join-Path $mpvDir "mpv.def"
+              @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content -Path $generatedDef -Encoding ASCII
+              $defPath = $generatedDef
+            } else {
+              $defPath = $defFile.FullName
+            }
+            & $libExe.FullName "/def:$defPath" "/out:$mpvDir\mpv.lib" "/machine:x64"
+          }
+          if (-not (Test-Path "$mpvDir\mpv.lib")) {
+            throw "mpv.lib could not be found or generated inside $mpvDir"
+          }
+          "MPV_LIB_DIR=$mpvDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build release binary & stage files
+        shell: pwsh
+        run: |
+          $rc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "rc.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "\\x64\\rc\.exe$" } | Select-Object -Last 1
+          if ($rc) { $env:PATH = "$($rc.DirectoryName);$env:PATH" }
+          cargo build --release
+          $stage = Join-Path $PWD "dist\orbit-win64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\release\orbit.exe" -Destination $stage
+          Copy-Item (Join-Path $env:MPV_LIB_DIR "libmpv-2.dll") -Destination $stage
+          foreach ($tool in @("ffmpeg.exe", "ffprobe.exe")) {
+            $found = Get-Command $tool -ErrorAction SilentlyContinue
+            if ($found) { Copy-Item $found.Source -Destination $stage }
+          }
+          Copy-Item "assets\icons\orbit.ico" -Destination $stage
+          Copy-Item "README.md" -Destination $stage
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $version = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.1.0" }
+          $iss = @"
+          [Setup]
+          AppName=Orbit
+          AppVerName=Orbit
+          AppVersion=$version
+          UninstallDisplayName=Orbit
+          UninstallDisplayIcon={app}\orbit.ico
+          SetupIconFile=assets\icons\orbit.ico
+          DefaultDirName={autopf}\Orbit
+          DefaultGroupName=Orbit
+          OutputDir=dist
+          OutputBaseFilename=Orbit-Setup
+          ChangesAssociations=yes
+          Compression=lzma
+          SolidCompression=yes
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+
+          [Files]
+          Source: "dist\orbit-win64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+
+          [Icons]
+          Name: "{group}\Orbit"; Filename: "{app}\orbit.exe"; IconFilename: "{app}\orbit.ico"
+          Name: "{autodesktop}\Orbit"; Filename: "{app}\orbit.exe"; IconFilename: "{app}\orbit.ico"; Tasks: desktopicon
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+
+          [Registry]
+          Root: HKCR; Subkey: "Applications\orbit.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Orbit"; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\DefaultIcon"; ValueType: string; ValueData: "{app}\orbit.exe,0"; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\shell\open\command"; ValueType: string; ValueData: """{app}\orbit.exe"" ""%1"""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".mp4"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".mkv"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".webm"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".mov"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".avi"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".m4v"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".ts"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".m2ts"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".m3u8"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Applications\orbit.exe\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\RegisteredApplications"; ValueType: string; ValueName: "Orbit"; ValueData: "SOFTWARE\Orbit\Capabilities"; Flags: uninsdeletevalue
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Orbit"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Immersive 180, 360, and everyday media player"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ts"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2ts"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m3u8"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKLM; Subkey: "SOFTWARE\Orbit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "Orbit.Media"; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Orbit.Media"; ValueType: string; ValueData: "Orbit Media File"; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Orbit.Media\DefaultIcon"; ValueType: string; ValueData: "{app}\orbit.exe,0"; Flags: uninsdeletekey
+          Root: HKCR; Subkey: "Orbit.Media\shell\open\command"; ValueType: string; ValueData: """{app}\orbit.exe"" ""%1"""; Flags: uninsdeletekey
+
+          [Run]
+          Filename: "{app}\orbit.exe"; Description: "Launch Orbit"; Flags: nowait postinstall skipifsilent
+          "@
+          Set-Content -Path "orbit.iss" -Value $iss -Encoding UTF8
+          & $iscc "orbit.iss"
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-windows-installer
+          path: dist/Orbit-Setup.exe
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-appimage, windows-installer]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/orbit-linux-appimage/*.AppImage
+            artifacts/orbit-windows-installer/*.exe
