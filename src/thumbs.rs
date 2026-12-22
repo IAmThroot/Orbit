@@ -91,6 +91,10 @@ fn run_job(job: Job) {
         }
     }
     if ok && tmp.is_file() {
+        static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 100 == 0 {
+            prune_thumb_dir();
+        }
         if std::fs::rename(&tmp, &job.dst).is_err() {
             let _ = std::fs::remove_file(&tmp);
             mark_failed(&job.dst);
@@ -112,6 +116,9 @@ fn mark_failed(dst: &Path) {
 
 fn recently_failed(dst: &Path) -> bool {
     if let Ok(mut map) = failed().lock() {
+        if map.len() > 1024 {
+            map.retain(|_, t| t.elapsed() < FAIL_TTL);
+        }
         if let Some(t) = map.get(dst) {
             if t.elapsed() < FAIL_TTL {
                 return true;
@@ -120,6 +127,30 @@ fn recently_failed(dst: &Path) -> bool {
         }
     }
     false
+}
+
+fn prune_thumb_dir() {
+    const MAX: usize = 1000;
+    let dir = cache_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "jpg") {
+                Some((e.metadata().ok()?.modified().ok()?, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if files.len() <= MAX {
+        return;
+    }
+    files.sort_by_key(|(t, _)| *t);
+    for (_, p) in files.iter().take(files.len() - MAX) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 fn cache_dir() -> PathBuf {

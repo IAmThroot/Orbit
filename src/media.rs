@@ -32,9 +32,13 @@ impl Controls {
         self.inner.is_some()
     }
 
-    pub fn attach_hwnd(&mut self, hwnd: *mut std::ffi::c_void) {
+    pub fn attach_hwnd(&mut self, hwnd: Option<*mut std::ffi::c_void>) {
+        #[cfg(target_os = "windows")]
+        if hwnd.is_none() {
+            return;
+        }
         if self.inner.is_none() {
-            self.init(Some(hwnd));
+            self.init(hwnd);
         }
     }
 
@@ -97,6 +101,6 @@ impl Controls {
     pub fn ready(&self) -> bool {
         true
     }
-    pub fn attach_hwnd(&mut self, _hwnd: *mut std::ffi::c_void) {}
+    pub fn attach_hwnd(&mut self, _hwnd: Option<*mut std::ffi::c_void>) {}
     pub fn update(&mut self, _title: &str, _paused: bool) {}
 }

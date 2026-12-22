@@ -36,6 +36,83 @@ mod win32 {
         fn MoveWindow(hwnd: *mut c_void, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
         fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
         fn DestroyWindow(hwnd: *mut c_void) -> i32;
+        fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, new_long: isize) -> isize;
+        fn CallWindowProcW(proc: isize, hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> i32;
+        fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        fn ScreenToClient(hwnd: *mut c_void, point: *mut Point) -> i32;
+        fn IsWindow(hwnd: *mut c_void) -> i32;
+    }
+
+    #[repr(C)]
+    struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+    #[repr(C)]
+    struct Point { x: i32, y: i32 }
+
+    const GWLP_WNDPROC: i32 = -4;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONDOWN: u32 = 0x0201;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    const WM_LBUTTONDBLCLK: u32 = 0x0203;
+    const WM_RBUTTONDOWN: u32 = 0x0204;
+    const WM_RBUTTONUP: u32 = 0x0205;
+    const WM_MBUTTONDOWN: u32 = 0x0207;
+    const WM_MBUTTONUP: u32 = 0x0208;
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_MOUSEHWHEEL: u32 = 0x020E;
+
+    // Single embedded child at a time: globals are sufficient.
+    static OLD_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    static PARENT_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub static HIDDEN_BY_HOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Forwards mouse input to the Slint parent (with client-coordinate
+    /// translation) so drag/scroll/right-click work over the video, and
+    /// hides the child immediately on right-button-down so the context
+    /// popup Slint is about to draw is not painted underneath us.
+    /// Paint/other messages go to the original STATIC proc (mpv owns it).
+    unsafe extern "system" fn child_wnd_proc(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize {
+        let forward = matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP);
+        let wheel = matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
+        if forward || wheel {
+            let parent = PARENT_HWND.load(std::sync::atomic::Ordering::Relaxed) as *mut c_void;
+            if !parent.is_null() && IsWindow(parent) != 0 {
+                if msg == WM_RBUTTONDOWN {
+                    HIDDEN_BY_HOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+                let mut l2 = l;
+                if forward {
+                    // lParam holds child-client coords; translate to
+                    // parent-client coords and repack.
+                    let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                    let mut pt = Point { x: rect.left, y: rect.top };
+                    if GetWindowRect(hwnd, &mut rect) != 0 {
+                        pt.x = rect.left;
+                        pt.y = rect.top;
+                        if ScreenToClient(parent, &mut pt) != 0 {
+                            let cx = (l & 0xFFFF) as i16 as i32;
+                            let cy = ((l >> 16) & 0xFFFF) as i16 as i32;
+                            let nx = (pt.x + cx) as u16 as u32;
+                            let ny = (pt.y + cy) as u16 as u32;
+                            l2 = ((ny << 16) | nx) as isize;
+                        }
+                    }
+                }
+                // Wheel lParam is screen coords — forward unchanged.
+                // PostMessageW avoids re-entrant window mutation/destruction on the child proc stack.
+                PostMessageW(parent, msg, w, l2);
+                return 0;
+            }
+        }
+        let old = OLD_PROC.load(std::sync::atomic::Ordering::Relaxed);
+        if old != 0 {
+            CallWindowProcW(old, hwnd, msg, w, l)
+        } else {
+            0
+        }
     }
 
     pub struct ChildHwnd(pub *mut c_void);
@@ -63,6 +140,13 @@ mod win32 {
             if hwnd.is_null() {
                 None
             } else {
+                // Subclass to forward mouse input to the Slint parent
+                // (the child otherwise hit-tests first and Slint never
+                // sees drag/right-click/scroll over the video).
+                PARENT_HWND.store(parent as usize, std::sync::atomic::Ordering::Relaxed);
+                let orig = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
+                OLD_PROC.store(orig, std::sync::atomic::Ordering::Release);
+                let _ = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, child_wnd_proc as *const () as isize) };
                 Some(ChildHwnd(hwnd))
             }
         }
@@ -83,7 +167,13 @@ mod win32 {
     impl Drop for ChildHwnd {
         fn drop(&mut self) {
             unsafe {
-                DestroyWindow(self.0);
+                if IsWindow(self.0) != 0 {
+                    let old = OLD_PROC.swap(0, std::sync::atomic::Ordering::Relaxed);
+                    if old != 0 {
+                        SetWindowLongPtrW(self.0, GWLP_WNDPROC, old);
+                    }
+                    DestroyWindow(self.0);
+                }
             }
         }
     }
@@ -98,7 +188,8 @@ pub struct Vsr {
     scale: String,
     visible: bool,
     last_rect: (i32, i32, i32, i32),
-    last_fail: Option<std::time::Instant>,
+    next_retry: Option<std::time::Instant>,
+    fail_count: u32,
     path: Option<String>,
 }
 
@@ -113,7 +204,8 @@ impl Vsr {
             scale: "2".into(),
             visible: false,
             last_rect: (0, 0, 0, 0),
-            last_fail: None,
+            next_retry: None,
+            fail_count: 0,
             path: None,
         }
     }
@@ -139,16 +231,21 @@ impl Vsr {
         self.stop();
         // Backoff: callers retry start() every UI tick; without this a
         // persistently failing start spins queries + log spam at 62 Hz.
-        if self.last_fail.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) {
+        if self.next_retry.is_some_and(|t| std::time::Instant::now() < t) {
+            return false;
+        }
+        if renderer_idx == 4 && !crate::hw_detect::detect_cached().rtx_vsr_capable {
+            eprintln!("renderer: RTX VSR requires an NVIDIA RTX GPU; falling back to OpenGL");
+            self.note_fail();
             return false;
         }
         let Some(parent) = self.parent_hwnd else {
-            self.last_fail = Some(std::time::Instant::now());
+            self.note_fail();
             return false;
         };
         let Some(child) = win32::ChildHwnd::new(parent, rect.0, rect.1, rect.2, rect.3) else {
             eprintln!("renderer: failed to create child HWND");
-            self.last_fail = Some(std::time::Instant::now());
+            self.note_fail();
             return false;
         };
         let wid = (child.0 as isize).to_string();
@@ -196,10 +293,11 @@ impl Vsr {
         };
         let Some(mpv) = mpv_opt else {
             eprintln!("renderer: mpv creation failed");
-            self.last_fail = Some(std::time::Instant::now());
+            self.note_fail();
             return false;
         };
-        self.last_fail = None;
+        self.next_retry = None;
+        self.fail_count = 0;
         if start_pos > 0.5 {
             mpv.command(&["set", "start", &format!("{start_pos:.3}")]);
         }
@@ -215,18 +313,31 @@ impl Vsr {
         true
     }
 
+    fn note_fail(&mut self) {
+        // Exponential backoff 0.5s → 8s: a persistently failing embedded
+        // renderer must not stall the UI thread twice a second forever.
+        let shift = self.fail_count.min(4);
+        let delay = std::time::Duration::from_millis(500u64 << shift);
+        self.next_retry = Some(std::time::Instant::now() + delay);
+        self.fail_count = (self.fail_count + 1).min(16);
+    }
+
     pub fn current_path(&self) -> Option<&str> {
         self.path.as_deref()
     }
 
-    pub fn stop(&mut self) -> Option<f64> {
-        let pos = self.player.as_ref().map(|p| p.number("time-pos"));
+    pub fn stop(&mut self) -> Option<(f64, bool)> {
+        let pos = self.player.as_ref().map(|p| (p.number_fast("time-pos"), p.flag("pause")));
         self.player = None;
         self.path = None;
         self.child = None;
         self.visible = false;
         pos
     }
+
+    pub fn renderer_idx(&self) -> i32 { self.renderer_idx }
+    pub fn scale(&self) -> &str { &self.scale }
+    pub fn note_failure(&mut self) { self.note_fail(); }
 
     pub fn set_rect(&mut self, rect: (i32, i32, i32, i32)) {
         if self.last_rect != rect {
@@ -238,6 +349,9 @@ impl Vsr {
     }
 
     pub fn set_visible(&mut self, visible: bool) {
+        if win32::HIDDEN_BY_HOOK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.visible = false;
+        }
         if self.visible != visible {
             self.visible = visible;
             if let Some(child) = &self.child {
@@ -268,9 +382,12 @@ impl Vsr {
     pub fn current_path(&self) -> Option<&str> {
         None
     }
-    pub fn stop(&mut self) -> Option<f64> {
+    pub fn stop(&mut self) -> Option<(f64, bool)> {
         None
     }
+    pub fn renderer_idx(&self) -> i32 { 0 }
+    pub fn scale(&self) -> &str { "" }
+    pub fn note_failure(&mut self) {}
     pub fn set_rect(&mut self, _rect: (i32, i32, i32, i32)) {}
     pub fn set_visible(&mut self, _visible: bool) {}
 }

@@ -12,6 +12,7 @@ extern "C" {
     fn mpv_initialize(h: *mut c_void) -> c_int;
     fn mpv_set_option_string(h: *mut c_void, n: *const c_char, v: *const c_char) -> c_int;
     fn mpv_command(h: *mut c_void, args: *const *const c_char) -> c_int;
+    fn mpv_get_property(h: *mut c_void, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_get_property_string(h: *mut c_void, n: *const c_char) -> *mut c_char;
     fn mpv_free(p: *mut c_void);
     fn mpv_wait_event(h: *mut c_void, timeout: f64) -> *const Event;
@@ -149,7 +150,28 @@ impl Mpv {
         unsafe { mpv_command(self.h, ptrs.as_ptr()); }
     }
     pub fn number(&self, name: &str) -> f64 {
-        self.text(name).parse().unwrap_or(0.0)
+        self.number_fast(name)
+    }
+    /// Typed DOUBLE get: avoids the STRING alloc + parse of `text()`.
+    /// MPV_FORMAT_DOUBLE = 5 (mpv/client.h). Falls back to 0.0.
+    pub fn number_fast(&self, name: &str) -> f64 {
+        let name = match CString::new(name) {
+            Ok(n) => n,
+            Err(_) => return 0.0,
+        };
+        let mut v: f64 = 0.0;
+        let r = unsafe { mpv_get_property(self.h, name.as_ptr(), 5, &mut v as *mut f64 as *mut c_void) };
+        if r < 0 { 0.0 } else { v }
+    }
+    /// Typed FLAG get (MPV_FORMAT_FLAG = 3). Falls back to false.
+    pub fn flag(&self, name: &str) -> bool {
+        let name = match CString::new(name) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        let mut v: c_int = 0;
+        let r = unsafe { mpv_get_property(self.h, name.as_ptr(), 3, &mut v as *mut c_int as *mut c_void) };
+        r >= 0 && v != 0
     }
     pub fn text(&self, name: &str) -> String {
         let name = CString::new(name).unwrap();

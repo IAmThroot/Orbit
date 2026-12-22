@@ -218,7 +218,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          $version = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.1.0" }
+          $version = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $matches[1] } else { "0.2.0" }
           $iss = @"
           [Setup]
           AppName=Orbit

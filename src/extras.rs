@@ -339,6 +339,21 @@ pub fn load_settings(player: &Mpv, second: &mut Second, prefs: &mut Prefs) {
             "swap-eyes" => {
                 prefs.swap_eyes = value == "1" || value == "yes";
             }
+            "vr-roll" => {
+                if let Ok(v) = value.parse::<f32>() {
+                    prefs.vr_roll_deg = v;
+                }
+            }
+            "vr-ipd" => {
+                if let Ok(v) = value.parse::<f32>() {
+                    prefs.vr_ipd = v.clamp(-0.1, 0.1);
+                }
+            }
+            "second-device" => {
+                if !value.is_empty() {
+                    second.set_device(Some(value.to_string()));
+                }
+            }
             "sheet-grid" => {
                 if let Ok(v) = value.parse::<i32>() {
                     prefs.sheet_grid = v.clamp(0, SHEET_GRID_OPTS.len() as i32 - 1);
@@ -440,6 +455,11 @@ pub fn save_settings(player: &Mpv, second: &Second, prefs: &Prefs) {
     text.push_str(&format!("stream-ua\t{}\n", crate::library::escape_field(&prefs.stream_user_agent)));
     text.push_str(&format!("stream-proxy\t{}\n", crate::library::escape_field(&prefs.stream_proxy)));
     text.push_str(&format!("stream-referer\t{}\n", crate::library::escape_field(&prefs.stream_referer)));
+    text.push_str(&format!("fisheye-fov\t{}\n", prefs.fisheye_fov_idx));
+    text.push_str(&format!("swap-eyes\t{}\n", if prefs.swap_eyes { 1 } else { 0 }));
+    text.push_str(&format!("vr-roll\t{}\n", prefs.vr_roll_deg));
+    text.push_str(&format!("vr-ipd\t{}\n", prefs.vr_ipd));
+    text.push_str(&format!("second-device\t{}\n", crate::library::escape_field(second.device.as_deref().unwrap_or(""))));
     crate::library::write_atomic(&data_dir().join("settings.tsv"), &text);
 }
 
@@ -624,10 +644,9 @@ impl Second {
         // Only report a device as active if its player actually started.
         self.device = if self.player.is_some() { device } else { None };
     }
-    pub fn sync(&self, main: &Mpv) {
+    pub fn sync(&self, _main: &Mpv, path: &str, main_paused: bool, main_pos: f64, main_speed: f64) {
         let Some(s) = &self.player else { return };
         s.poll();
-        let path = main.text("path");
         if path.is_empty() { return; }
         if s.text("path") != path {
             let now = std::time::Instant::now();
@@ -642,12 +661,12 @@ impl Second {
                     if fails >= 3 {
                         return; // give up until the path changes
                     }
-                    *self.pending_load.borrow_mut() = Some((path.clone(), now));
+                    *self.pending_load.borrow_mut() = Some((path.to_string(), now));
                     s.command(&["loadfile", &path]);
                 }
                 _ => {
                     self.load_fails.set(0);
-                    *self.pending_load.borrow_mut() = Some((path.clone(), now));
+                    *self.pending_load.borrow_mut() = Some((path.to_string(), now));
                     s.command(&["loadfile", &path]);
                 }
             }
@@ -657,20 +676,20 @@ impl Second {
         self.load_fails.set(0);
         let seek_due = self.last_seek.get().is_none_or(|t| t.elapsed().as_millis() >= 250);
         let nudge_due = self.last_nudge.get().is_none_or(|t| t.elapsed().as_millis() >= 250);
-        let main_paused = main.text("pause");
-        if s.text("pause") != main_paused {
-            s.command(&["set", "pause", &main_paused]);
+        let paused_str = if main_paused { "yes" } else { "no" };
+        if s.text("pause") != paused_str {
+            s.command(&["set", "pause", paused_str]);
         }
-        let target = (main.number("time-pos") + self.delay_ms as f64 / 1000.0).max(0.0);
+        let target = (main_pos + self.delay_ms as f64 / 1000.0).max(0.0);
         let drift = target - s.number("time-pos");
-        if main_paused == "yes" {
+        if main_paused {
             if drift.abs() > 0.05 && seek_due {
                 self.last_seek.set(Some(std::time::Instant::now()));
                 s.command(&["seek", &target.to_string(), "absolute+exact"]);
             }
             return;
         }
-        let base_speed = main.number("speed").max(0.1);
+        let base_speed = main_speed.max(0.1);
         if drift.abs() > 0.20 {
             if seek_due {
                 self.last_seek.set(Some(std::time::Instant::now()));
@@ -697,6 +716,7 @@ impl Second {
 pub struct Preview {
     job: Option<(Child, std::path::PathBuf, std::path::PathBuf, std::time::Instant)>,
     wanted: Option<(String, u64, std::path::PathBuf)>, // (src, bucket, dst)
+    wanted_since: Option<std::time::Instant>,
     cache_dir: std::path::PathBuf,
 }
 
@@ -704,7 +724,7 @@ impl Default for Preview {
     fn default() -> Self {
         let cache_dir = data_dir().join("previews");
         let _ = std::fs::create_dir_all(&cache_dir);
-        Preview { job: None, wanted: None, cache_dir }
+        Preview { job: None, wanted: None, wanted_since: None, cache_dir }
     }
 }
 
@@ -774,20 +794,23 @@ impl Preview {
         path.hash(&mut h);
         let bucket = (time / 5.0) as u64 * 5;
         let dst = self.cache_dir.join(format!("orbit-{:x}-{bucket}.jpg", h.finish()));
-        // Always record the newest target first (the old code dropped
-        // it when a job was running, showing a stale preview).
+        // Always record the newest target first. Never kill a running
+        // job for a new target (scrubbing would spawn ffmpeg per
+        // mousemove and none would finish); jobs start only after the
+        // wanted target has been stable for 150 ms (see take()).
+        let changed = self.wanted.as_ref().map_or(true, |(_, _, d)| *d != dst);
+        if changed {
+            self.wanted_since = Some(std::time::Instant::now());
+        }
         self.wanted = Some((path.to_string(), bucket, dst.clone()));
         if dst.exists() {
             return;
         }
-        match &self.job {
-            None => self.start_job(path, bucket, &dst),
-            Some((_, _, job_dst, _)) if *job_dst != dst => {
-                // Scrubbed elsewhere: abandon the in-flight job.
-                self.kill_job();
+        if self.job.is_none() && !changed {
+            // Same target re-requested: may start if already stable.
+            if self.wanted_since.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(150)) {
                 self.start_job(path, bucket, &dst);
             }
-            Some(_) => {}
         }
     }
 
@@ -818,13 +841,18 @@ impl Preview {
                 }
             }
         }
-        // Idle: serve the wanted target if ready, else start its job.
+        // Idle: serve the wanted target if ready, else start its job
+        // once the target has been stable for 150 ms.
         let (src, bucket, dst) = self.wanted.clone()?;
         if dst.exists() {
             self.wanted = None;
+            self.wanted_since = None;
             Some(dst)
         } else {
-            self.start_job(&src, bucket, &dst);
+            let stable = self.wanted_since.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(150));
+            if stable {
+                self.start_job(&src, bucket, &dst);
+            }
             None
         }
     }
@@ -986,6 +1014,27 @@ pub fn probe(path: &str) -> (i32, i32) {
 /// Runs `probe` on a background thread and reports `(generation, path, projection, layout)`.
 pub fn spawn_probe(path: String, generation: u64, tx: std::sync::mpsc::Sender<(u64, String, i32, i32)>) {
     std::thread::spawn(move || {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Bound concurrent ffprobe processes strictly (no TOCTOU race) with panic-safe release.
+        static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+        struct Permit;
+        impl Drop for Permit {
+            fn drop(&mut self) {
+                INFLIGHT.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        loop {
+            let cur = INFLIGHT.load(Ordering::Relaxed);
+            if cur < 2
+                && INFLIGHT
+                    .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _permit = Permit;
         let (p, l) = probe(&path);
         let _ = tx.send((generation, path, p, l));
     });

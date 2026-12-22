@@ -125,11 +125,13 @@ export component PillButton inherits Rectangle {
             vertical-alignment: center;
             horizontal-alignment: center;
         }
-        if root.show-chevron: Image {
-            source: @image-url("../assets/icons/ui/chevron-down.svg");
-            width: 12px; height: 12px;
-            y: (parent.height - 12px) / 2;
-            colorize: root.active ? white : Palette.foreground;
+        if root.show-chevron: Path {
+            width: 10px; height: 6px;
+            y: (parent.height - 6px) / 2;
+            stroke: root.active ? white : Palette.foreground;
+            stroke-width: 1.8px;
+            fill: transparent;
+            commands: "M 1 1 L 5 5 L 9 1";
         }
     }
     t := TouchArea {

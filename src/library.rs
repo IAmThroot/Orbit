@@ -161,8 +161,8 @@ pub fn browse_dir(dir: &Path) -> Vec<BrowserItem> {
             files.push(BrowserItem { path: full, name, is_dir: false });
         }
     }
-    dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dirs.sort_by_cached_key(|i| i.name.to_lowercase());
+    files.sort_by_cached_key(|i| i.name.to_lowercase());
     dirs.extend(files);
     dirs
 }
@@ -361,8 +361,8 @@ impl Library {
         write_marks(&self.marks);
     }
     fn save_media_index(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(&self.media_index) {
-            let _ = std::fs::write(data_dir().join("library.json"), json);
+        if let Ok(json) = serde_json::to_string(&self.media_index) {
+            write_atomic(&data_dir().join("library.json"), &json);
         }
     }
     /// A folder becomes a playlist of its media files; anything else is added to the list.
@@ -444,6 +444,7 @@ impl Library {
     }
     pub fn replace_from_stream(&mut self, entries: Vec<(String, String)>) {
         self.playlist.clear();
+        self.titles.clear();
         for (title, url) in entries {
             if !title.is_empty() {
                 self.titles.insert(url.clone(), title);
@@ -545,7 +546,7 @@ impl Library {
     }
     /// Applies items collected (possibly on a background thread) by `scan_folders`.
     pub fn apply_rescan(&mut self, mut items: Vec<MediaEntry>) {
-        items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        items.sort_by_cached_key(|i| i.name.to_lowercase());
         items.dedup_by(|a, b| a.path == b.path);
         self.media_index.items = items;
         self.save_media_index();

@@ -200,6 +200,8 @@ export component App inherits Window {
                 else if (root.vr-menu) { root.vr-menu = false; }
                 else if (root.url) { root.url = false; }
                 else if (root.help) { root.help = false; }
+                else if (root.resume-prompt) { root.resume-choice(0); }
+                else if (root.about) { root.about = false; }
                 else if (root.pip-mode) { root.action("toggle-pip"); }
                 else if (root.panel != 0) { root.action("panel " + root.panel); }
                 else if (root.full) { root.action("fullscreen"); }
@@ -450,15 +452,15 @@ export component App inherits Window {
                             HorizontalLayout {
                                 spacing: 6px;
                                 alignment: center;
-                                Button { text: "Open File"; clicked => { root.open(); } }
-                                Button { text: "Stream URL"; clicked => { root.url = true; } }
-                                Button { text: "Open Disc"; clicked => { root.action("discnav menu"); } }
+                                Button { text: "Open File"; clicked => { root.open();  keys.focus(); } }
+                                Button { text: "Stream URL"; clicked => { root.url = true;  keys.focus(); } }
+                                Button { text: "Open Disc"; clicked => { root.action("discnav menu");  keys.focus(); } }
                             }
                             if root.recent-items.length > 0: VerticalLayout {
                                 spacing: 2px;
                                 HorizontalLayout {
                                     Text { text: "Recent"; font-size: 10px; font-weight: 600; opacity: 0.65; vertical-alignment: center; horizontal-stretch: 1; }
-                                    Button { text: "Clear"; clicked => { root.action("clear-history"); } }
+                                    Button { text: "Clear"; clicked => { root.action("clear-history");  keys.focus(); } }
                                 }
                                 for r[i] in root.recent-items: Rectangle {
                                     height: 22px; border-radius: Theme.icon-radius;
@@ -606,31 +608,31 @@ export component App inherits Window {
                             Text { text: "Projection"; font-size: 11px; font-weight: 600; opacity: 0.7; }
                             HorizontalLayout {
                                 spacing: 4px;
-                                PillButton { text: "Flat"; active: root.projection == 0; clicked => { root.projection = 0; } }
-                                PillButton { text: "360°"; active: root.projection == 1; clicked => { root.projection = 1; } }
-                                PillButton { text: "180°"; active: root.projection == 2; clicked => { root.projection = 2; } }
+                                PillButton { text: "Flat"; has-icon: true; icon: @image-url("../assets/icons/ui/projection-flat.svg"); active: root.projection == 0; clicked => { root.projection = 0; } }
+                                PillButton { text: "360°"; has-icon: true; icon: @image-url("../assets/icons/ui/vr-360.svg"); active: root.projection == 1; clicked => { root.projection = 1; } }
+                                PillButton { text: "180°"; has-icon: true; icon: @image-url("../assets/icons/ui/vr-180.svg"); active: root.projection == 2; clicked => { root.projection = 2; } }
                             }
                             HorizontalLayout {
                                 spacing: 4px;
-                                PillButton { text: "Fisheye"; active: root.projection == 3; clicked => { root.projection = 3; } }
-                                PillButton { text: "Cube"; active: root.projection == 4; clicked => { root.projection = 4; } }
-                                PillButton { text: "EAC"; active: root.projection == 6; clicked => { root.projection = 6; } }
-                                PillButton { text: "Cyl"; active: root.projection == 5; clicked => { root.projection = 5; } }
+                                PillButton { text: "Fisheye"; has-icon: true; icon: @image-url("../assets/icons/ui/projection-fisheye.svg"); active: root.projection == 3; clicked => { root.projection = 3; } }
+                                PillButton { text: "Cube"; has-icon: true; icon: @image-url("../assets/icons/ui/projection-cubemap.svg"); active: root.projection == 4; clicked => { root.projection = 4; } }
+                                PillButton { text: "EAC"; has-icon: true; icon: @image-url("../assets/icons/ui/projection-cubemap.svg"); active: root.projection == 6; clicked => { root.projection = 6; } }
+                                PillButton { text: "Cyl"; has-icon: true; icon: @image-url("../assets/icons/ui/projection-cylinder.svg"); active: root.projection == 5; clicked => { root.projection = 5; } }
                             }
                             Text { text: "Source Layout"; font-size: 11px; font-weight: 600; opacity: 0.7; }
                             HorizontalLayout {
                                 spacing: 4px;
                                 PillButton { text: "2D"; active: root.layout == 0; clicked => { root.layout = 0; } }
-                                PillButton { text: "SBS"; active: root.layout == 1; clicked => { root.layout = 1; } }
-                                PillButton { text: "TB"; active: root.layout == 2; clicked => { root.layout = 2; } }
+                                PillButton { text: "SBS"; has-icon: true; icon: @image-url("../assets/icons/ui/stereo-sbs.svg"); active: root.layout == 1; clicked => { root.layout = 1; } }
+                                PillButton { text: "TB"; has-icon: true; icon: @image-url("../assets/icons/ui/stereo-tb.svg"); active: root.layout == 2; clicked => { root.layout = 2; } }
                             }
                             Text { text: "Output"; font-size: 11px; font-weight: 600; opacity: 0.7; }
                             HorizontalLayout {
                                 spacing: 4px;
                                 PillButton { text: "2D"; active: root.output == 0; clicked => { root.output = 0; } }
-                                PillButton { text: "SBS"; active: root.output == 1; clicked => { root.output = 1; } }
-                                PillButton { text: "TB"; active: root.output == 2; clicked => { root.output = 2; } }
-                                PillButton { text: "Anaglyph"; active: root.output == 3; clicked => { root.output = 3; } }
+                                PillButton { text: "SBS"; has-icon: true; icon: @image-url("../assets/icons/ui/stereo-sbs.svg"); active: root.output == 1; clicked => { root.output = 1; } }
+                                PillButton { text: "TB"; has-icon: true; icon: @image-url("../assets/icons/ui/stereo-tb.svg"); active: root.output == 2; clicked => { root.output = 2; } }
+                                PillButton { text: "Anaglyph"; has-icon: true; icon: @image-url("../assets/icons/ui/anaglyph.svg"); active: root.output == 3; clicked => { root.output = 3; } }
                             }
                             HorizontalLayout {
                                 spacing: 4px;
@@ -672,47 +674,47 @@ export component App inherits Window {
                         }
                         if root.panel == 6: HorizontalLayout {
                             spacing: 4px;
-                            Button { text: root.library-tab == 0 ? "• Files" : "Files"; clicked => { root.panel-action("lib-tab-files"); } }
-                            Button { text: root.library-tab == 1 ? "• Library" : "Library"; clicked => { root.panel-action("lib-tab-index"); } }
-                            Button { text: root.grid-mode ? "List" : "Grid"; clicked => { root.grid-mode = !root.grid-mode; } }
+                            Button { text: root.library-tab == 0 ? "• Files" : "Files"; clicked => { root.panel-action("lib-tab-files");  keys.focus(); } }
+                            Button { text: root.library-tab == 1 ? "• Library" : "Library"; clicked => { root.panel-action("lib-tab-index");  keys.focus(); } }
+                            Button { text: root.grid-mode ? "List" : "Grid"; clicked => { root.grid-mode = !root.grid-mode;  keys.focus(); } }
                         }
                         if root.panel == 6 && root.library-tab == 0: VerticalLayout {
                             spacing: 4px;
                             Text { text: root.browser-path; font-size: 11px; overflow: elide; }
                             HorizontalLayout {
                                 spacing: 4px;
-                                Button { text: "Up"; clicked => { root.panel-action("dir-up"); } }
-                                Button { text: "Home"; clicked => { root.panel-action("dir-home"); } }
-                                Button { text: "+ Lib"; clicked => { root.panel-action("lib-add-folder"); } }
+                                Button { text: "Up"; clicked => { root.panel-action("dir-up");  keys.focus(); } }
+                                Button { text: "Home"; clicked => { root.panel-action("dir-home");  keys.focus(); } }
+                                Button { text: "+ Lib"; clicked => { root.panel-action("lib-add-folder");  keys.focus(); } }
                             }
                         }
                         if root.panel == 6 && root.library-tab == 1: HorizontalLayout {
                             spacing: 4px;
-                            Button { text: "+ Folder"; clicked => { root.panel-action("lib-add-folder"); } }
-                            Button { text: "Rescan"; clicked => { root.panel-action("lib-rescan"); } }
+                            Button { text: "+ Folder"; clicked => { root.panel-action("lib-add-folder");  keys.focus(); } }
+                            Button { text: "Rescan"; clicked => { root.panel-action("lib-rescan");  keys.focus(); } }
                         }
                         if root.panel == 1: VerticalLayout {
                             spacing: 4px;
                             HorizontalLayout {
                                 spacing: 4px;
-                                Button { text: "+ File"; clicked => { root.panel-action("add-file"); } }
-                                Button { text: "+ Folder"; clicked => { root.panel-action("add-folder"); } }
-                                Button { text: "Clear"; clicked => { root.panel-action("clear"); } }
+                                Button { text: "+ File"; clicked => { root.panel-action("add-file");  keys.focus(); } }
+                                Button { text: "+ Folder"; clicked => { root.panel-action("add-folder");  keys.focus(); } }
+                                Button { text: "Clear"; clicked => { root.panel-action("clear");  keys.focus(); } }
                             }
                             HorizontalLayout {
                                 spacing: 4px;
-                                Button { text: "Import .m3u8"; clicked => { root.panel-action("import-m3u"); } }
-                                Button { text: "Export .m3u8"; clicked => { root.panel-action("export-m3u"); } }
+                                Button { text: "Import .m3u8"; clicked => { root.panel-action("import-m3u");  keys.focus(); } }
+                                Button { text: "Export .m3u8"; clicked => { root.panel-action("export-m3u");  keys.focus(); } }
                             }
                         }
                         if root.panel == 2: HorizontalLayout {
                             spacing: 4px;
-                            Button { text: "Clear history"; clicked => { root.panel-action("clear"); } }
+                            Button { text: "Clear history"; clicked => { root.panel-action("clear");  keys.focus(); } }
                         }
                         if root.panel == 3: HorizontalLayout {
                             spacing: 4px;
-                            Button { text: "Add here"; clicked => { root.panel-action("add-bookmark"); } }
-                            Button { text: "Clear"; clicked => { root.panel-action("clear"); } }
+                            Button { text: "Add here"; clicked => { root.panel-action("add-bookmark");  keys.focus(); } }
+                            Button { text: "Clear"; clicked => { root.panel-action("clear");  keys.focus(); } }
                         }
                         if root.panel == 1 || root.panel == 2 || root.panel == 3 || (root.panel == 6 && root.library-tab == 1): LineEdit {
                             placeholder-text: "Filter...";
@@ -829,6 +831,8 @@ export component App inherits Window {
                             }
                             PillButton {
                                 text: "CC";
+                                has-icon: true;
+                                icon: @image-url("../assets/icons/ui/subtitles.svg");
                                 min-width: 38px;
                                 active: root.cur-sub-vis;
                                 tip: "Toggle / cycle subtitles";
@@ -837,6 +841,8 @@ export component App inherits Window {
                             }
                             PillButton {
                                 text: "AUD";
+                                has-icon: true;
+                                icon: @image-url("../assets/icons/ui/audio.svg");
                                 min-width: 42px;
                                 tip: "Cycle audio track";
                                 clicked => { root.action("cycle audio"); }
@@ -965,7 +971,7 @@ export component App inherits Window {
                         VerticalLayout {
                             alignment: center;
                             Text { text: "Orbit"; font-size: 20px; font-weight: 700; }
-                            Text { text: "Version 0.1.0"; font-size: 12px; opacity: 0.7; }
+                            Text { text: "Version 0.2.0"; font-size: 12px; opacity: 0.7; }
                         }
                     }
                     Text { text: root.about-text; font-size: 12px; wrap: word-wrap; vertical-stretch: 1; }

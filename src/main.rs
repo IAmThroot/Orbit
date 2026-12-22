@@ -3,6 +3,7 @@
 mod cast;
 mod extras;
 mod gamepad;
+mod hw_detect;
 mod inhibitor;
 mod instance;
 mod media;
@@ -118,16 +119,40 @@ struct PanelState {
     filtered_map: Vec<usize>,
     browse_cache: Option<(PathBuf, Option<std::time::SystemTime>, Vec<BrowserItem>)>,
     thumb_cache: std::collections::HashMap<PathBuf, (u64, slint::Image)>,
+    thumb_order: std::collections::VecDeque<PathBuf>,
+    text_lower_cache: std::collections::HashMap<String, String>,
+    badge_cache: std::collections::HashMap<String, String>,
 }
 
 fn stamp_in(dir: &std::path::Path, ext: &str) -> String {
     let _ = std::fs::create_dir_all(dir);
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    dir.join(format!("{secs}.{ext}")).to_string_lossy().into_owned()
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!("{secs}-{n}.{ext}")).to_string_lossy().into_owned()
+}
+
+fn matches_cached(cache: &mut std::collections::HashMap<String, String>, text: &str, filter: &str) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    if cache.len() > 8192 {
+        cache.clear();
+    }
+    let lower = cache.entry(text.to_string()).or_insert_with(|| text.to_lowercase());
+    lower.contains(filter)
+}
+
+fn badge_cached(cache: &mut std::collections::HashMap<String, String>, path: &str) -> String {
+    if cache.len() > 8192 {
+        cache.clear();
+    }
+    cache.entry(path.to_string()).or_insert_with(|| vr_badge(path)).clone()
 }
 
 fn push_thumb_cached(
     cache: &mut std::collections::HashMap<PathBuf, (u64, slint::Image)>,
+    order: &mut std::collections::VecDeque<PathBuf>,
     path: &str,
     at: Option<f64>,
     imgs: &mut Vec<slint::Image>,
@@ -141,12 +166,26 @@ fn push_thumb_cached(
             .map_or(0, |d| d.as_secs());
         if let Some((m, img)) = cache.get(&file) {
             if *m == mtime {
-                imgs.push(img.clone());
+                let img = img.clone();
+                order.retain(|p| p != &file);
+                order.push_back(file);
+                imgs.push(img);
                 flags.push(true);
                 return;
             }
         }
         if let Ok(img) = slint::Image::load_from_path(&file) {
+            // LRU cap: decoded images are ~130KB each; never retain
+            // more than 128 decoded thumbnails in RAM.
+            const MAX_THUMBS: usize = 128;
+            while order.len() >= MAX_THUMBS {
+                if let Some(old) = order.pop_front() {
+                    cache.remove(&old);
+                } else {
+                    break;
+                }
+            }
+            order.push_back(file.clone());
             cache.insert(file, (mtime, img.clone()));
             imgs.push(img);
             flags.push(true);
@@ -159,7 +198,11 @@ fn push_thumb_cached(
 
 fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
     let filter = app.get_panel_filter().to_lowercase();
-    let matches = |text: &str| filter.is_empty() || text.to_lowercase().contains(&filter);
+    let thumb_budget_init = {
+        let h = app.window().size().height as f32;
+        ((h / 48.0) as usize).clamp(24, 80) + 12
+    };
+    let mut thumb_budget = thumb_budget_init;
     ps.filtered_map.clear();
     let mut rows: Vec<slint::SharedString> = Vec::new();
     let mut subs: Vec<slint::SharedString> = Vec::new();
@@ -173,11 +216,11 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
         1 => {
             for (idx, p) in lib.playlist.iter().enumerate() {
                 let name = lib.display_name(p);
-                if matches(&name) || matches(p) {
+                if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, p, &filter) {
                     let prefix = if idx == lib.index && lib.current.as_deref() == Some(p.as_str()) { "▶ " } else { "" };
                     rows.push(format!("{prefix}{name}").into());
                     subs.push(if p.starts_with("http") { "Online stream".into() } else { "".into() });
-                    badges.push(vr_badge(p).into());
+                    badges.push(badge_cached(&mut ps.badge_cache, p).into());
                     is_dir.push(false);
                     progress.push(-1.0);
                     thumb_imgs.push(slint::Image::default());
@@ -190,12 +233,12 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
             for (idx, (p, t)) in lib.history.iter().enumerate() {
                 let name = short(p);
                 let sub = format!("Resume at {}", clock(*t));
-                if matches(&name) || matches(&sub) {
+                if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, &sub, &filter) {
                     rows.push(name.into());
                     subs.push(sub.into());
                     let dur = lib.history_durations.get(p).copied().unwrap_or(0.0);
                     let pct = if dur > 0.0 { (*t / dur).clamp(0.0, 1.0) as f32 } else { -1.0 };
-                    badges.push(vr_badge(p).into());
+                    badges.push(badge_cached(&mut ps.badge_cache, p).into());
                     is_dir.push(false);
                     progress.push(pct);
                     thumb_imgs.push(slint::Image::default());
@@ -213,13 +256,13 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
                 } else {
                     format!("Timestamp {}", clock(m.time))
                 };
-                if matches(&name) || matches(&sub) {
+                if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, &sub, &filter) {
                     rows.push(name.into());
                     subs.push(sub.into());
                     badges.push(if m.projection != 0 { proj_name(m.projection).into() } else { "".into() });
                     is_dir.push(false);
                     progress.push(-1.0);
-                    push_thumb_cached(&mut ps.thumb_cache, &m.path, Some(m.time), &mut thumb_imgs, &mut has_thumb);
+                    if thumb_budget > 0 { thumb_budget -= 1; push_thumb_cached(&mut ps.thumb_cache, &mut ps.thumb_order, &m.path, Some(m.time), &mut thumb_imgs, &mut has_thumb); } else { thumb_imgs.push(slint::Image::default()); has_thumb.push(false); }
                     ps.filtered_map.push(idx);
                 }
             }
@@ -242,26 +285,26 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
                     let label = if item.is_dir { format!("📁 {}", item.name) } else { item.name.clone() };
                     rows.push(label.into());
                     subs.push("".into());
-                    badges.push(if item.is_dir { "".into() } else { vr_badge(&item.path).into() });
+                    badges.push(if item.is_dir { "".into() } else { badge_cached(&mut ps.badge_cache, &item.path).into() });
                     is_dir.push(item.is_dir);
                     progress.push(-1.0);
                     if item.is_dir {
                         thumb_imgs.push(slint::Image::default());
                         has_thumb.push(false);
                     } else {
-                        push_thumb_cached(&mut ps.thumb_cache, &item.path, None, &mut thumb_imgs, &mut has_thumb);
+                        if thumb_budget > 0 { thumb_budget -= 1; push_thumb_cached(&mut ps.thumb_cache, &mut ps.thumb_order, &item.path, None, &mut thumb_imgs, &mut has_thumb); } else { thumb_imgs.push(slint::Image::default()); has_thumb.push(false); }
                     }
                     ps.filtered_map.push(idx);
                 }
             } else {
                 for (idx, entry) in lib.media_index.items.iter().enumerate() {
-                    if matches(&entry.name) || matches(&entry.path) {
+                    if matches_cached(&mut ps.text_lower_cache, &entry.name, &filter) || matches_cached(&mut ps.text_lower_cache, &entry.path, &filter) {
                         rows.push(entry.name.as_str().into());
                         subs.push("".into());
-                        badges.push(vr_badge(&entry.path).into());
+                        badges.push(badge_cached(&mut ps.badge_cache, &entry.path).into());
                         is_dir.push(false);
                         progress.push(-1.0);
-                        push_thumb_cached(&mut ps.thumb_cache, &entry.path, None, &mut thumb_imgs, &mut has_thumb);
+                        if thumb_budget > 0 { thumb_budget -= 1; push_thumb_cached(&mut ps.thumb_cache, &mut ps.thumb_order, &entry.path, None, &mut thumb_imgs, &mut has_thumb); } else { thumb_imgs.push(slint::Image::default()); has_thumb.push(false); }
                         ps.filtered_map.push(idx);
                     }
                 }
@@ -358,7 +401,7 @@ fn sync_settings(app: &App, sw: &SettingsWindow, aw: &AudioWindow, player: &mpv:
     app.set_sheet_grid_opts(to_model(extras::SHEET_GRID_OPTS));
     app.set_sheet_grid_idx(prefs.sheet_grid);
     app.set_swap_eyes(prefs.swap_eyes);
-    app.set_rtx_vsr_on(false);
+
     app.set_vsr_mode_opts(to_model(extras::VSR_MODE_OPTS));
     app.set_vsr_mode_idx(if prefs.rtx_vsr { 1 } else { 0 });
     app.set_vsr_scale_opts(to_model(extras::VSR_SCALE_OPTS));
@@ -488,6 +531,25 @@ fn show_devices(app: &App, devices: &[cast::Device], status: &str) {
     app.set_item_is_dir(slint::ModelRc::new(slint::VecModel::from(vec![false; len])));
 }
 
+fn snapshot_player(p: &mpv::Mpv) -> Vec<(&'static str, String)> {
+    vec![
+        ("volume", p.text("volume")),
+        ("speed", p.text("speed")),
+        ("mute", if p.flag("mute") { "yes".into() } else { "no".into() }),
+        ("aid", p.text("aid")),
+        ("sid", p.text("sid")),
+        ("deinterlace", if p.flag("deinterlace") { "yes".into() } else { "no".into() }),
+    ]
+}
+
+fn apply_snapshot(p: &mpv::Mpv, snap: &[(&'static str, String)]) {
+    for (k, v) in snap {
+        if !v.is_empty() {
+            p.command(&["set", k, v]);
+        }
+    }
+}
+
 fn native_hwnd(_app: &App) -> Option<*mut std::ffi::c_void> {
     #[cfg(target_os = "windows")]
     {
@@ -546,6 +608,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prefs: Shared<extras::Prefs> = Default::default();
     let settings_saver = Rc::new(extras::SettingsSaver::new());
     extras::load_settings(&player.borrow(), &mut second.borrow_mut(), &mut prefs.borrow_mut());
+    // Auto-detect OS and GPU at each startup and apply the safest optimal
+    // renderer/hwdec profile so stale settings never trap Orbit in a crash loop.
+    let hw_profile = hw_detect::detect_cached();
+    hw_profile.apply(&player.borrow(), &mut prefs.borrow_mut());
+    eprintln!("hw_detect: {}", hw_profile.summary);
+    settings_saver.request();
     extras::apply_audio_filters(&player.borrow(), prefs.borrow().eq_preset_idx, prefs.borrow().loudness_norm);
     app.invoke_apply_theme(prefs.borrow().theme);
     sync_settings(&app, &settings_win, &audio_win, &player.borrow(), &second.borrow(), &prefs.borrow());
@@ -572,6 +640,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         filtered_map: Vec::new(),
         browse_cache: None,
         thumb_cache: std::collections::HashMap::new(),
+        thumb_order: std::collections::VecDeque::new(),
+        text_lower_cache: std::collections::HashMap::new(),
+        badge_cache: std::collections::HashMap::new(),
     }));
     let preview: Shared<extras::Preview> = Default::default();
     let devices: Shared<Vec<cast::Device>> = Default::default();
@@ -598,12 +669,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sheet_running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // Background library scans: kind 0 = add-to-playlist, 1 = rescan index.
     let (libscan_tx, libscan_rx) = std::sync::mpsc::channel::<(u8, Vec<library::MediaEntry>)>();
+    let libscan_running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cast_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // Cast network ops run on worker threads; results drained by timer.
     // kind: 0 = stop/control, 1 = start.
     let (cast_tx, cast_rx) = std::sync::mpsc::channel::<(u8, Result<(), String>)>();
     let active_dev: Shared<Option<cast::Device>> = Default::default();
     let last_activity: Shared<Instant> = Rc::new(RefCell::new(Instant::now()));
     let pad_px: Shared<i32> = Default::default();
+    let seek_pending: Shared<Option<(f64, Instant)>> = Default::default();
+    let seek_last: Shared<Option<Instant>> = Default::default();
+    let filter_pending: Shared<Option<Instant>> = Default::default();
+    let preview_text_last: Shared<String> = Default::default();
     let vol_osd: Shared<Option<(String, Instant)>> = Default::default();
     let seek_osd: Shared<Option<(String, Instant)>> = Default::default();
     let rec_started: Shared<Option<Instant>> = Default::default();
@@ -724,22 +801,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (p, cam, casting_flag) = (player.clone(), camera.clone(), is_casting.clone());
     let found_devices = devices.clone();
     let cast_tx_c = cast_tx.clone();
+    let cast_busy_c = cast_busy.clone();
+    let disc_tx = found.clone();
     let active_dev_c = active_dev.clone();
     app.on_pick(move |i| {
         let Some(app) = weak.upgrade() else { return };
         if app.get_panel() == 5 {
             if i == 0 {
                 *casting_flag.borrow_mut() = false;
+                // Row 0 doubles as rediscovery (matches its label).
+                if !cast::discovering() {
+                    let tx = disc_tx.clone();
+                    std::thread::spawn(move || { let _ = tx.send(cast::discover()); });
+                }
                 let dev = active_dev_c.borrow_mut().take();
                 if let Some(d) = dev {
-                    let tx = cast_tx_c.clone();
-                    std::thread::spawn(move || {
-                        let _ = tx.send((0, cast::stop(&d).map_err(|e| e.to_string())));
-                    });
+                    if !cast_busy_c.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let tx = cast_tx_c.clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send((0, cast::stop(&d).map_err(|e| e.to_string())));
+                        });
+                    }
                 }
             } else if i < 4 {
                 let dev = active_dev_c.borrow().clone();
                 if let Some(d) = dev {
+                    if cast_busy_c.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
                     let time = library::clock(p.borrow().number("time-pos"));
                     let tx = cast_tx_c.clone();
                     std::thread::spawn(move || {
@@ -754,6 +843,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else if let Some(d) = found_devices.borrow().get(i as usize - 4).cloned() {
                 let path = p.borrow().text("path");
                 p.borrow().command(&["set", "pause", "yes"]);
+                if cast_busy_c.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
                 *active_dev_c.borrow_mut() = Some(d.clone());
                 let tx = cast_tx_c.clone();
                 std::thread::spawn(move || {
@@ -842,6 +934,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (l, p, ps, cam, weak) = (lib.clone(), player.clone(), panel_state.clone(), camera.clone(), app.as_weak());
     let libscan_tx_c = libscan_tx.clone();
+    let libscan_flag = libscan_running.clone();
     app.on_panel_action(move |act| {
         let Some(app) = weak.upgrade() else { return };
         let panel = app.get_panel();
@@ -853,11 +946,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             (1, "add-folder") => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    let tx = libscan_tx_c.clone();
-                    std::thread::spawn(move || {
-                        let entries = library::scan_dir_recursive(&dir);
-                        let _ = tx.send((0, entries));
-                    });
+                    if !libscan_flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let tx = libscan_tx_c.clone();
+                        std::thread::spawn(move || {
+                            let entries = library::scan_dir_recursive(&dir);
+                            let _ = tx.send((0, entries));
+                        });
+                    }
                 }
             }
             (1, "clear") => l.borrow_mut().playlist_clear(),
@@ -902,6 +997,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(dir) = chosen {
                     l.borrow_mut().add_library_folder(&dir.to_string_lossy());
                     let folders = l.borrow().media_index.folders.clone();
+                    if !libscan_flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let tx = libscan_tx_c.clone();
+                        std::thread::spawn(move || {
+                            let items = library::scan_folders(&folders);
+                            let _ = tx.send((1, items));
+                        });
+                    }
+                }
+            }
+            (6, "lib-rescan") => {
+                let folders = l.borrow().media_index.folders.clone();
+                if !libscan_flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     let tx = libscan_tx_c.clone();
                     std::thread::spawn(move || {
                         let items = library::scan_folders(&folders);
@@ -909,32 +1016,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
             }
-            (6, "lib-rescan") => {
-                let folders = l.borrow().media_index.folders.clone();
-                let tx = libscan_tx_c.clone();
-                std::thread::spawn(move || {
-                    let items = library::scan_folders(&folders);
-                    let _ = tx.send((1, items));
-                });
-            }
             _ => {}
         }
         refresh(&app, &l.borrow(), &mut ps.borrow_mut());
     });
 
-    let (l, ps, weak) = (lib.clone(), panel_state.clone(), app.as_weak());
+    let (l, ps, weak, fp) = (lib.clone(), panel_state.clone(), app.as_weak(), filter_pending.clone());
+    let _ = (l, ps);
     app.on_filter_changed(move |_| {
-        if let Some(app) = weak.upgrade() {
-            refresh(&app, &l.borrow(), &mut ps.borrow_mut());
-        }
+        let _ = weak.upgrade();
+        *fp.borrow_mut() = Some(Instant::now());
     });
 
-    let (p, s, pr, cam, weak, sw_weak, aw_weak, saver, tst_hud_sc) = (
-        player.clone(), second.clone(), prefs.clone(), camera.clone(), app.as_weak(), settings_win.as_weak(), audio_win.as_weak(), settings_saver.clone(), toast_osd.clone(),
+    let (p, s, pr, cam, weak, sw_weak, aw_weak, saver, tst_hud_sc, vs_sc) = (
+        player.clone(), second.clone(), prefs.clone(), camera.clone(), app.as_weak(), settings_win.as_weak(), audio_win.as_weak(), settings_saver.clone(), toast_osd.clone(), vsr_state.clone(),
     );
     app.on_setting_changed(move |key, idx| {
         let Some(app) = weak.upgrade() else { return };
-        extras::apply_setting(key.as_str(), idx, &p.borrow(), &mut s.borrow_mut(), &mut pr.borrow_mut(), &saver);
+        {
+            // Route to the active player (embedded child when VSR is on),
+            // not always the hidden GL instance.
+            let vsb = vs_sc.borrow();
+            let glb = p.borrow();
+            let target: &mpv::Mpv = vsb.player().unwrap_or(&glb);
+            extras::apply_setting(key.as_str(), idx, target, &mut s.borrow_mut(), &mut pr.borrow_mut(), &saver);
+        }
         if key == "theme" {
             app.invoke_apply_theme(pr.borrow().theme);
         } else if key == "swap-eyes" {
@@ -943,7 +1049,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_swap_eyes(se);
             if let Some(sw) = sw_weak.upgrade() { sw.set_swap_eyes(se); }
         } else if key == "hwdec" {
-            let gl_p = p.borrow();
+            let vsb = vs_sc.borrow();
+            let glb = p.borrow();
+            let gl_p: &mpv::Mpv = vsb.player().unwrap_or(&glb);
             let req = gl_p.text("hwdec");
             let path = gl_p.text("path");
             if !path.is_empty() {
@@ -971,6 +1079,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 aw.set_loudness_norm(pb.loudness_norm);
                 aw.set_primary_audio_delay_ms(pb.primary_audio_delay_ms);
             }
+        }
+        // Resync all windows so indices changed via menus/settings agree.
+        if let (Some(sw), Some(aw)) = (sw_weak.upgrade(), aw_weak.upgrade()) {
+            sync_settings(&app, &sw, &aw, &p.borrow(), &s.borrow(), &pr.borrow());
         }
     });
 
@@ -1123,6 +1235,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *tst_hud_act.borrow_mut() = Some((if starting { "Recording" } else { "Recording stopped" }.to_string(), Instant::now()));
             }
             "record-view" => {
+                if vs.borrow().active() {
+                    *tst_hud_act.borrow_mut() = Some(("Record view unavailable with embedded renderer".to_string(), Instant::now()));
+                    return;
+                }
                 let path = p.borrow().text("path");
                 let out_dir = pr.borrow().capture_path();
                 let on = record::toggle(&path, &out_dir, true);
@@ -1165,13 +1281,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *rec_clock.borrow_mut() = None;
                 *tst_hud_act.borrow_mut() = Some(("Recording stopped".to_string(), Instant::now()));
             }
-            "stop" => {
-                let vs_b = vs.borrow();
-                let gl_p = p.borrow();
-                let active = vs_b.player().unwrap_or(&gl_p);
-                active.command(&["set", "pause", "yes"]);
-                active.command(&["seek", "0", "absolute"]);
-            }
             "sheet" => {
                 let path = {
                     let vs_b = vs.borrow();
@@ -1203,9 +1312,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("sheet: generating {out_file} from {path}");
                 *tst_hud_act.borrow_mut() = Some(("Generating thumbnail sheet...".to_string(), Instant::now()));
                 std::thread::spawn(move || {
-                    let status = extras::bg_cmd("ffmpeg")
+                    // Timeout: a hung ffmpeg must not leak this thread
+                    // (and the single-flight flag) forever.
+                    let spawned = extras::bg_cmd("ffmpeg")
                         .args(["-nostdin", "-v", "error", "-y", "-i", &path, "-vf", &filter, "-frames:v", "1", "-update", "1", &out_file])
-                        .status();
+                        .spawn();
+                    let status = match spawned {
+                        Ok(mut child) => {
+                            let deadline = Instant::now() + std::time::Duration::from_secs(300);
+                            loop {
+                                match child.try_wait() {
+                                    Ok(Some(s)) => break Ok(s),
+                                    Ok(None) => {
+                                        if Instant::now() >= deadline {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                            break Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "sheet ffmpeg timeout"));
+                                        }
+                                        std::thread::sleep(std::time::Duration::from_millis(100));
+                                    }
+                                    Err(e) => break Err(e),
+                                }
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
                     match status {
                         Ok(s) if s.success() => eprintln!("sheet: saved {out_file}"),
                         Ok(s) => eprintln!("sheet: ffmpeg exited with {s}"),
@@ -1344,6 +1475,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Ok(deg) = v.parse::<f32>() {
                         pr.borrow_mut().vr_roll_deg = deg;
                         cam.borrow_mut().roll = deg.to_radians();
+                        action_saver.request();
                     }
                     return;
                 }
@@ -1352,6 +1484,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let clamped = ipd.clamp(-0.05, 0.05);
                         pr.borrow_mut().vr_ipd = clamped;
                         cam.borrow_mut().ipd = clamped;
+                        action_saver.request();
                     }
                     return;
                 }
@@ -1524,14 +1657,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(vp) = vs.player() { vp.command(&["cycle", "pause"]); }
         else { p.borrow().command(&["cycle", "pause"]); }
     });
-    let (p, vs, sk_hud) = (player.clone(), vsr_state.clone(), seek_osd.clone());
+    let (p, vs, sk_hud, sp2, sl2) = (player.clone(), vsr_state.clone(), seek_osd.clone(), seek_pending.clone(), seek_last.clone());
     app.on_seek(move |t| {
-        let vs = vs.borrow();
-        let gl_p = p.borrow();
-        let active = vs.player().unwrap_or(&gl_p);
-        active.command(&["seek", &t.to_string(), "absolute"]);
-        let dur = active.number("duration");
-        *sk_hud.borrow_mut() = Some((format!("{} / {}", clock(t as f64), clock(dur)), Instant::now()));
+        // Throttle scrub seeks to ≥50 ms apart; timer flushes the latest.
+        let now = Instant::now();
+        let due = sl2.borrow().is_none_or(|x| x.elapsed().as_millis() >= 50);
+        if due {
+            *sl2.borrow_mut() = Some(now);
+            *sp2.borrow_mut() = None;
+            let vs = vs.borrow();
+            let gl_p = p.borrow();
+            let active = vs.player().unwrap_or(&gl_p);
+            active.command(&["seek", &t.to_string(), "absolute"]);
+            let dur = active.number("duration");
+            *sk_hud.borrow_mut() = Some((format!("{} / {}", clock(t as f64), clock(dur)), Instant::now()));
+        } else {
+            *sp2.borrow_mut() = Some((t as f64, now));
+            let dur = p.borrow().number("duration");
+            *sk_hud.borrow_mut() = Some((format!("{} / {}", clock(t as f64), clock(dur)), Instant::now()));
+        }
     });
     let (p, vs, sk_hud) = (player.clone(), vsr_state.clone(), seek_osd.clone());
     app.on_step(move |t| {
@@ -1629,7 +1773,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let (pv, p, weak) = (preview.clone(), player.clone(), app.as_weak());
+    let (pv, p, weak, ptl) = (preview.clone(), player.clone(), app.as_weak(), preview_text_last.clone());
     app.on_hover(move |x| {
         let player = p.borrow();
         let path = player.text("path");
@@ -1638,8 +1782,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let target = x as f64 * dur;
-        if let Some(app) = weak.upgrade() {
-            app.set_preview_time_text(clock(target).into());
+        let txt = clock(target);
+        if *ptl.borrow() != txt {
+            *ptl.borrow_mut() = txt.clone();
+            if let Some(app) = weak.upgrade() {
+                app.set_preview_time_text(txt.into());
+            }
         }
         pv.borrow_mut().request(&path, target);
     });
@@ -1662,6 +1810,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_duration = f32::NAN;
     let mut last_position = f32::NAN;
     let mut last_time_text = String::new();
+    let mut last_time_key: Option<(u64, u64)> = None;
+    let mut last_stats_text = String::new();
     let mut last_media = String::new();
     let mut last_paused: Option<bool> = None;
     let mut last_muted: Option<bool> = None;
@@ -1686,13 +1836,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gp_state = gamepad::GamepadState::default();
     let mut controls_last_try: Option<Instant> = None;
     let mut gp_seen: Option<Instant> = None;
+    let mut last_preview_file: Option<PathBuf> = None;
     let mut gp_last_tick = Instant::now();
+    let mut vsr_candidate: Option<(bool, String, i32, String)> = None;
+    let mut vsr_since = Instant::now();
+    let mut vsr_stable = false;
+    let mut vsr_fail_toast_key = String::new();
+    let mut vsr_started_at: Option<(Instant, String)> = None;
     let timer = slint::Timer::default();
-    let (weak, p, l, ps, o, cam, s, pr, vs, rec_clock, casting_flag, vol_hud, sk_hud, tst_hud, act, gp_h, pexp, adev, rdirty, saver) = (
+    let (weak, p, l, ps, o, cam, s, pr, vs, rec_clock, casting_flag, vol_hud, sk_hud, tst_hud, act, gp_h, pexp, adev, rdirty, saver, fp, sp, sl, libscan_flag_t, cast_busy_t) = (
         app.as_weak(), player.clone(), lib.clone(), panel_state.clone(), open.clone(),
         camera.clone(), second.clone(), prefs.clone(), vsr_state.clone(),
         rec_started.clone(), is_casting.clone(), vol_osd.clone(), seek_osd.clone(),
-        toast_osd.clone(), last_activity.clone(), gamepad_handle.clone(), probe_expect.clone(), active_dev.clone(), render_dirty_t, settings_saver.clone(),
+        toast_osd.clone(), last_activity.clone(), gamepad_handle.clone(), probe_expect.clone(), active_dev.clone(), render_dirty_t, settings_saver.clone(), filter_pending.clone(), seek_pending.clone(), seek_last.clone(), libscan_running.clone(), cast_busy.clone(),
     );
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(16), move || {
         let Some(app) = weak.upgrade() else { return };
@@ -1742,9 +1898,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // retrying at 62 Hz would hammer the session bus forever.
             let due = controls_last_try.is_none_or(|t| t.elapsed().as_millis() >= 1000);
             if due {
-                if let Some(h) = native_hwnd(&app) {
-                    controls_last_try = Some(Instant::now());
-                    controls.attach_hwnd(h);
+                // Linux needs no HWND (native_hwnd is always None there);
+                // requiring one made the retry dead off-Windows.
+                controls_last_try = Some(Instant::now());
+                let h = native_hwnd(&app);
+                controls.attach_hwnd(h);
+                if let Some(h) = h {
                     vs.borrow_mut().set_parent_hwnd(h);
                 }
             }
@@ -1763,7 +1922,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && !app.get_disc_menu()
             && !app.get_media().is_empty()
             && app.get_panel() != 4;
-        if should_vsr {
+        // Debounce embedded-renderer transitions: gate flips (panel/disc
+        // flicker) must not churn a second mpv instance on the UI thread.
+        let vsr_path = if cfg!(target_os = "windows") && r_idx > 0 { p.borrow().text("path") } else { String::new() };
+        let vsr_key = (should_vsr, vsr_path.clone(), r_idx, pr.borrow().vsr_scale().to_string());
+        if vsr_candidate.as_ref() != Some(&vsr_key) {
+            vsr_candidate = Some(vsr_key);
+            vsr_since = Instant::now();
+        }
+        let vsr_ready = vsr_since.elapsed() >= std::time::Duration::from_millis(250);
+        if vsr_ready {
+            vsr_stable = should_vsr;
+        }
+        if vsr_stable {
             let scale = app.window().scale_factor();
             let rect = (
                 (app.get_view_x() * scale) as i32,
@@ -1773,48 +1944,108 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             let mut v = vs.borrow_mut();
             let gl_p = p.borrow();
-            let path = gl_p.text("path");
-            let pos = gl_p.number("time-pos");
-            let paused = gl_p.text("pause") == "yes";
-            if !v.active() || v.current_path().as_deref() != Some(path.as_str()) {
-                if !path.is_empty() && v.start(&path, pos, paused, r_idx, pr.borrow().vsr_scale(), rect) {
-                    hook_state.reset();
-                    gl_p.command(&["set", "pause", "yes"]);
+            let path = &vsr_path;
+            let scale_str = pr.borrow().vsr_scale();
+            if !v.active() || v.current_path() != Some(path.as_str()) || v.renderer_idx() != r_idx || v.scale() != scale_str {
+                if !path.is_empty() {
+                    let pos = gl_p.number("time-pos");
+                    let paused = gl_p.flag("pause");
+                    let snap = snapshot_player(&gl_p);
+                    if v.start(path, pos, paused, r_idx, scale_str, rect) {
+                        if let Some(vp) = v.player() {
+                            apply_snapshot(vp, &snap);
+                        }
+                        hook_state.reset();
+                        gl_p.command(&["set", "pause", "yes"]);
+                        vsr_fail_toast_key.clear();
+                        vsr_started_at = Some((Instant::now(), path.clone()));
+                    } else {
+                        // Break the retry/render loop by reverting to OpenGL (VR Shader).
+                        {
+                            let mut pb = pr.borrow_mut();
+                            pb.renderer_idx = 0;
+                            pb.rtx_vsr = false;
+                        }
+                        let key = format!("{path}|{r_idx}");
+                        if key != vsr_fail_toast_key {
+                            vsr_fail_toast_key = key;
+                            *tst_hud.borrow_mut() = Some(("Embedded renderer failed — reverted to OpenGL (VR Shader)".to_string(), Instant::now()));
+                        }
+                    }
                 }
             } else {
                 v.set_rect(rect);
                 v.set_visible(!app.get_overlay_open());
             }
+            // VO timeout: a "successful" start whose video output never
+            // configured is a black screen — fall back to GL.
+            let mut vo_fallback: Option<Vec<(&'static str, String)>> = None;
             if let Some(vp) = v.player() {
-                let c = cam.borrow();
-                let sa = (rect.2.max(1) as f32) / (rect.3.max(1) as f32);
-                hook_state.sync(
-                    vp,
-                    app.get_projection(),
-                    app.get_layout(),
-                    app.get_output(),
-                    c.swap_eyes,
-                    c.yaw,
-                    c.pitch,
-                    c.roll,
-                    c.fov,
-                    c.fisheye_fov,
-                    c.ipd,
-                    sa,
-                );
+                let timed_out = vsr_started_at.as_ref().is_some_and(|(t, pth)| {
+                    pth == path && t.elapsed() >= std::time::Duration::from_secs(3) && !vp.flag("vo-configured")
+                });
+                if timed_out {
+                    vo_fallback = Some(snapshot_player(vp));
+                } else {
+                    let c = cam.borrow();
+                    let sa = (rect.2.max(1) as f32) / (rect.3.max(1) as f32);
+                    hook_state.sync(
+                        vp,
+                        app.get_projection(),
+                        app.get_layout(),
+                        app.get_output(),
+                        c.swap_eyes,
+                        c.yaw,
+                        c.pitch,
+                        c.roll,
+                        c.fov,
+                        c.fisheye_fov,
+                        c.ipd,
+                        sa,
+                    );
+                }
+            }
+            if let Some(snap) = vo_fallback {
+                v.note_failure();
+                hook_state.reset();
+                vsr_started_at = None;
+                if let Some((pos, child_paused)) = v.stop() {
+                    if pos > 0.0 {
+                        gl_p.command(&["seek", &pos.to_string(), "absolute+exact"]);
+                    }
+                    apply_snapshot(&gl_p, &snap);
+                    gl_p.command(&["set", "pause", if child_paused { "yes" } else { "no" }]);
+                }
+                {
+                    let mut pb = pr.borrow_mut();
+                    pb.renderer_idx = 0;
+                    pb.rtx_vsr = false;
+                }
+                let key = format!("{path}|{r_idx}");
+                if key != vsr_fail_toast_key {
+                    vsr_fail_toast_key = key;
+                    *tst_hud.borrow_mut() = Some(("Embedded renderer produced no video — reverted to OpenGL (VR Shader)".to_string(), Instant::now()));
+                }
             }
         } else {
             let mut v = vs.borrow_mut();
             if v.active() {
+                let snap = v.player().map(snapshot_player);
                 hook_state.reset();
-                if let Some(pos) = v.stop() {
+                vsr_started_at = None;
+                if let Some((pos, child_paused)) = v.stop() {
                     let gl_p = p.borrow();
-                    gl_p.command(&["seek", &pos.to_string(), "absolute+exact"]);
-                    gl_p.command(&["set", "pause", "no"]);
+                    if pos > 0.0 {
+                        gl_p.command(&["seek", &pos.to_string(), "absolute+exact"]);
+                    }
+                    if let Some(snap) = snap {
+                        apply_snapshot(&gl_p, &snap);
+                    }
+                    gl_p.command(&["set", "pause", if child_paused { "yes" } else { "no" }]);
                 }
             }
         }
-        let (eof, load_err, duration, cur_path, cur_title, cur_paused, cur_pos) = {
+        let (eof, load_err, duration, cur_path, cur_title, cur_paused, cur_pos, cur_speed) = {
             let gl_p = p.borrow();
             let mut errored = gl_p.poll();
             let v = vs.borrow();
@@ -1822,11 +2053,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if v.active() { errored |= active.poll(); }
             let dur = active.number("duration");
             let pos = active.number("time-pos");
-            let paused_now = active.text("pause") == "yes";
+            let paused_now = active.flag("pause");
             let path_now = active.text("path");
-            let buffering = active.text("paused-for-cache") == "yes"
-                || active.text("seeking") == "yes"
-                || (active.text("core-idle") == "yes" && !paused_now && !path_now.is_empty() && dur <= 0.0);
+            let buffering = active.flag("paused-for-cache")
+                || active.flag("seeking")
+                || (active.flag("core-idle") && !paused_now && !path_now.is_empty() && dur <= 0.0);
             if buffering != app.get_loading() {
                 app.set_loading(buffering);
             }
@@ -1840,10 +2071,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 last_position = pos_f;
                 app.set_position(pos_f);
             }
-            let time_text = format!("{} / {}", clock(pos), clock(dur));
-            if time_text != last_time_text {
-                last_time_text = time_text.clone();
-                app.set_time_text(time_text.into());
+            let time_key = (pos.max(0.0) as u64, dur.max(0.0) as u64);
+            if last_time_key != Some(time_key) {
+                last_time_key = Some(time_key);
+                let time_text = format!("{} / {}", clock(pos), clock(dur));
+                if time_text != last_time_text {
+                    last_time_text = time_text.clone();
+                    app.set_time_text(time_text.into());
+                }
             }
             let title_now = active.text("media-title");
             if title_now != last_media {
@@ -1859,7 +2094,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 last_paused = Some(paused_now);
                 app.set_paused(paused_now);
             }
-            let muted_now = active.text("mute") == "yes";
+            let muted_now = active.flag("mute");
             if last_muted != Some(muted_now) {
                 last_muted = Some(muted_now);
                 app.set_muted(muted_now);
@@ -1871,7 +2106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_volume(vol);
                 }
             }
-            let disc_now = gl_p.text("disc-menu-active") == "yes";
+            let disc_now = gl_p.flag("disc-menu-active");
             if last_disc_menu != Some(disc_now) {
                 last_disc_menu = Some(disc_now);
                 app.set_disc_menu(disc_now);
@@ -1905,17 +2140,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_cur_speed(spd_str.into());
                 last_speed_str = spd_str.to_string();
             }
-            let sub_vis = active.text("sub-visibility") == "yes";
+            let sub_vis = active.flag("sub-visibility");
             if sub_vis != last_sub_vis {
                 app.set_cur_sub_vis(sub_vis);
                 last_sub_vis = sub_vis;
             }
-            let deint = active.text("deinterlace") == "yes";
+            let deint = active.flag("deinterlace");
             if deint != last_deint {
                 app.set_cur_deint(deint);
                 last_deint = deint;
             }
-            (active.text("eof-reached") == "yes", errored, dur, path_now, title_now, paused_now, pos)
+            (active.flag("eof-reached"), errored, dur, path_now, title_now, paused_now, pos, spd)
         };
 
         // Compass / FOV radar HUD update (guarded; snapshot also feeds
@@ -1941,7 +2176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Active status badges
         match *rec_clock.borrow() {
-            Some(started) => {
+            Some(started) if crate::record::is_recording() => {
                 if last_recording != Some(true) {
                     last_recording = Some(true);
                     app.set_recording(true);
@@ -1952,7 +2187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_rec_time_text(format!("{:02}:{:02}", secs / 60, secs % 60).into());
                 }
             }
-            None => {
+            _ => {
                 if last_recording != Some(false) {
                     last_recording = Some(false);
                     app.set_recording(false);
@@ -2020,7 +2255,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 active.number("audio-params/channel-count") as i32,
                 active.number("audio-params/samplerate") as i32,
             );
-            app.set_stats_text(txt.into());
+            if txt != last_stats_text {
+                last_stats_text = txt.clone();
+                app.set_stats_text(txt.into());
+            }
         }
 
         // Auto-expiring volume and seek OSD pills (1.5s)
@@ -2125,12 +2363,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         } else if eof && !ended {
-            let next = l.borrow().neighbour(1);
+            let next = l.borrow().neighbour(1).or_else(|| {
+                if app.get_repeat_mode() == 2 {
+                    l.borrow().playlist.first().cloned()
+                } else {
+                    None
+                }
+            });
             if let Some(path) = next { o(path, Some(0.0)); }
         }
         ended = eof;
+        // Debounced filter rebuild (120 ms after last keystroke).
+        let fp_due = (*fp.borrow()).is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(120));
+        if fp_due {
+            *fp.borrow_mut() = None;
+            refresh(&app, &l.borrow(), &mut ps.borrow_mut());
+        }
+        // Throttled scrub-seek flush (latest target, ≥50 ms between sends).
+        let sp_val = *sp.borrow();
+        if let Some((target, _)) = sp_val {
+            let due = sl.borrow().is_none_or(|t| t.elapsed().as_millis() >= 50);
+            if due {
+                *sp.borrow_mut() = None;
+                *sl.borrow_mut() = Some(Instant::now());
+                let v = vs.borrow();
+                let gl_p = p.borrow();
+                let active = v.player().unwrap_or(&gl_p);
+                active.command(&["seek", &target.to_string(), "absolute"]);
+            }
+        }
         // Background library scan results.
         while let Ok((kind, entries)) = libscan_rx.try_recv() {
+            libscan_flag_t.store(false, std::sync::atomic::Ordering::Relaxed);
             match kind {
                 0 => l.borrow_mut().playlist_add_entries(entries),
                 _ => l.borrow_mut().apply_rescan(entries),
@@ -2156,6 +2420,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         while let Ok((kind, res)) = cast_rx.try_recv() {
+            cast_busy_t.store(false, std::sync::atomic::Ordering::Relaxed);
             match res {
                 Ok(()) => {
                     if kind == 1 {
@@ -2190,9 +2455,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             controls.update(&cur_title, cur_paused);
         }
         ticks = ticks.wrapping_add(1);
-        if ticks % 4 == 0 { s.borrow().sync(&p.borrow()); }
+        if ticks % 4 == 0 { s.borrow().sync(&p.borrow(), &cur_path, cur_paused, cur_pos, cur_speed); }
         if let Some(file) = preview.borrow_mut().take() {
-            if let Ok(image) = slint::Image::load_from_path(&file) { app.set_preview(image); }
+            if last_preview_file.as_ref() != Some(&file) {
+                last_preview_file = Some(file.clone());
+                if let Ok(image) = slint::Image::load_from_path(&file) { app.set_preview(image); }
+            }
         }
         // Coalesce settings TSV writes; at most once per 500 ms.
         saver.flush_if_due(&p.borrow(), &s.borrow(), &pr.borrow(), false);
@@ -2200,27 +2468,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Conditional redraw/render: only when playing or when the
         // end-of-tick snapshot changed (camera incl. gamepad input,
         // projection/layout/output, view geometry, position, overlays).
-        let snap_key = {
-            let c = cam.borrow();
-            format!(
-                "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{:?}",
-                c.yaw.to_bits(), c.pitch.to_bits(), c.roll.to_bits(), c.fov.to_bits(),
-                c.fisheye_fov.to_bits(), c.ipd.to_bits(), c.swap_eyes,
-                app.get_projection(), app.get_layout(), app.get_output(),
-                app.get_view_w().to_bits(), app.get_view_h().to_bits(),
-                app.get_view_x().to_bits(), app.get_view_y().to_bits(),
-                cur_pos.to_bits(), cur_paused,
-                last_toast_text, last_vol_osd_text, last_seek_osd_text,
-                last_disc_menu.unwrap_or(false), app.get_panel(),
-                app.get_preview_visible(), app.get_preview_x(),
-            )
-        };
         let playing = !cur_paused && !cur_path.is_empty();
-        if playing || last_snapshot.as_ref() != Some(&snap_key) {
+        if playing {
+            // Snapshot would be same cost every tick for no benefit here.
             rdirty.set(true);
             app.window().request_redraw();
+        } else {
+            let snap_key = {
+                let c = cam.borrow();
+                format!(
+                    "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{:?}",
+                    c.yaw.to_bits(), c.pitch.to_bits(), c.roll.to_bits(), c.fov.to_bits(),
+                    c.fisheye_fov.to_bits(), c.ipd.to_bits(), c.swap_eyes,
+                    app.get_projection(), app.get_layout(), app.get_output(),
+                    app.get_view_w().to_bits(), app.get_view_h().to_bits(),
+                    app.get_view_x().to_bits(), app.get_view_y().to_bits(),
+                    cur_pos.to_bits(), cur_paused,
+                    last_toast_text, last_vol_osd_text, last_seek_osd_text,
+                    last_disc_menu.unwrap_or(false), app.get_panel(),
+                    app.get_preview_visible(), app.get_preview_x(),
+                )
+            };
+            if last_snapshot.as_ref() != Some(&snap_key) {
+                rdirty.set(true);
+                app.window().request_redraw();
+            }
+            last_snapshot = Some(snap_key);
         }
-        last_snapshot = Some(snap_key);
     });
     app.run()?;
     // Force a last settings flush before exit (timer stop may otherwise

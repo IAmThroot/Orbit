@@ -120,13 +120,13 @@ struct Gl {
     loc_video_aspect: Option<glow::UniformLocation>,
 }
 
-unsafe fn resize(gl: &glow::Context, slot: &mut Option<Target>, w: i32, h: i32) -> Target {
+unsafe fn resize(gl: &glow::Context, slot: &mut Option<Target>, w: i32, h: i32) -> Option<Target> {
     if let Some(t) = *slot {
-        if t.w == w && t.h == h { return t; }
+        if t.w == w && t.h == h { return Some(t); }
         gl.delete_framebuffer(t.fbo);
         gl.delete_texture(t.tex);
     }
-    let tex = gl.create_texture().unwrap();
+    let tex = gl.create_texture().ok()?;
     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
     gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA,
         glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
@@ -134,12 +134,12 @@ unsafe fn resize(gl: &glow::Context, slot: &mut Option<Target>, w: i32, h: i32) 
         (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
         gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
     }
-    let fbo = gl.create_framebuffer().unwrap();
+    let fbo = gl.create_framebuffer().ok()?;
     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
     gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
     let t = Target { fbo, tex, w, h };
     *slot = Some(t);
-    t
+    Some(t)
 }
 
 unsafe fn draw(g: &mut Gl, player: &Mpv, camera: &Camera, app: &App) {
@@ -152,7 +152,7 @@ unsafe fn draw(g: &mut Gl, player: &Mpv, camera: &Camera, app: &App) {
     let proj = app.get_projection();
     let layout = app.get_layout();
     let out_mode = app.get_output();
-    let output = resize(&g.gl, &mut g.output, w, h);
+    let Some(output) = resize(&g.gl, &mut g.output, w, h) else { return };
 
     // Fast path for flat 2D video: render directly into the viewport-sized
     // output FBO with minimal GL state save/restore (avoids 14 per-frame glGet* stalls).
@@ -198,7 +198,7 @@ unsafe fn draw(g: &mut Gl, player: &Mpv, camera: &Camera, app: &App) {
         } else {
             (vw, vh)
         };
-        let source = resize(&g.gl, &mut g.source, sw, sh);
+        let Some(source) = resize(&g.gl, &mut g.source, sw, sh) else { return };
         player.render(source.fbo.0.get(), sw, sh);
 
         let gl = &g.gl;
@@ -318,6 +318,9 @@ pub fn attach(app: &App, player: Rc<RefCell<Mpv>>, camera: Rc<RefCell<Camera>>, 
             if dirty.get() {
                 if let (Some(g), Some(app)) = (state.as_mut(), weak.upgrade()) {
                     unsafe { draw(g, &player.borrow(), &camera.borrow(), &app) }
+                    dirty.set(false);
+                } else {
+                    // Setup failed: don't spin redraws forever.
                     dirty.set(false);
                 }
             }

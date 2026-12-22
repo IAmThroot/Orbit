@@ -79,6 +79,7 @@ export component SettingsWindow inherits Window {
     callback close-requested();
 
     FocusScope {
+        init => { self.focus(); }
         key-pressed(e) => {
             if (e.text == Key.Escape) { root.close-requested(); return accept; }
             reject

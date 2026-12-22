@@ -38,6 +38,12 @@ impl Handle {
     }
 }
 
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 const DEADZONE: f32 = 0.18;
 
 fn apply_deadzone(v: f32) -> f32 {
@@ -92,6 +98,7 @@ pub fn start(device: &GamepadDevice) -> Handle {
         // O_NONBLOCK so the loop can notice `stop` promptly.
         const O_NONBLOCK: i32 = 0o4000;
         let mut state = GamepadState::default();
+        let mut last_send = std::time::Instant::now();
         let mut buf: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 128];
         'outer: loop {
@@ -114,7 +121,18 @@ pub fn start(device: &GamepadDevice) -> Handle {
                     break 'outer;
                 }
                 match file.read(&mut chunk) {
-                    Ok(0) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Ok(0) => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        // Periodic resend: the consumer expires state
+                        // after 150 ms without events, so a held stick
+                        // (no new axis events) must keep reporting.
+                        if last_send.elapsed() >= std::time::Duration::from_millis(50) {
+                            last_send = std::time::Instant::now();
+                            if tx.send(state).is_err() {
+                                break 'outer;
+                            }
+                        }
+                    }
                     Ok(n) => {
                         buf.extend_from_slice(&chunk[..n]);
                         while buf.len() >= 8 {
@@ -136,6 +154,7 @@ pub fn start(device: &GamepadDevice) -> Handle {
                                 1 => state.zoom = -v,
                                 _ => {}
                             }
+                            last_send = std::time::Instant::now();
                             if tx.send(state).is_err() {
                                 break 'outer;
                             }
@@ -143,6 +162,12 @@ pub fn start(device: &GamepadDevice) -> Handle {
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(5));
+                        if last_send.elapsed() >= std::time::Duration::from_millis(50) {
+                            last_send = std::time::Instant::now();
+                            if tx.send(state).is_err() {
+                                break 'outer;
+                            }
+                        }
                     }
                     Err(_) => break, // reopen (device may have been replugged)
                 }
