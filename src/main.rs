@@ -1203,7 +1203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("sheet: generating {out_file} from {path}");
                 *tst_hud_act.borrow_mut() = Some(("Generating thumbnail sheet...".to_string(), Instant::now()));
                 std::thread::spawn(move || {
-                    let status = std::process::Command::new("ffmpeg")
+                    let status = extras::bg_cmd("ffmpeg")
                         .args(["-nostdin", "-v", "error", "-y", "-i", &path, "-vf", &filter, "-frames:v", "1", "-update", "1", &out_file])
                         .status();
                     match status {

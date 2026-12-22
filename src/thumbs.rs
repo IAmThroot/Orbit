@@ -9,7 +9,7 @@ use crate::library::data_dir;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -58,7 +58,7 @@ fn queue() -> &'static Sender<Job> {
 fn run_job(job: Job) {
     let tmp = PathBuf::from(format!("{}.part", job.dst.to_string_lossy()));
     let ss = format!("{:.1}", job.seek);
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::extras::bg_cmd("ffmpeg");
     cmd.args([
         "-nostdin", "-v", "error", "-y",
         "-ss", &ss, "-i", &job.src,

@@ -708,10 +708,22 @@ impl Default for Preview {
     }
 }
 
+/// Builds a Command that suppresses console window creation on Windows.
+pub fn bg_cmd(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
 impl Preview {
     fn start_job(&mut self, src: &str, bucket: u64, dst: &std::path::Path) {
         let tmp = std::path::PathBuf::from(format!("{}.part", dst.to_string_lossy()));
-        let child = Command::new("ffmpeg")
+        let child = bg_cmd("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-ss", &bucket.to_string(), "-i", src,
                 "-frames:v", "1", "-vf", "scale=200:-1"])
             .arg(&tmp)
@@ -908,7 +920,7 @@ pub fn has_tool(name: &str) -> bool {
             return v;
         }
     }
-    let ok = Command::new(name)
+    let ok = bg_cmd(name)
         .arg("-version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -927,7 +939,7 @@ pub fn probe(path: &str) -> (i32, i32) {
     use std::io::Read;
     use std::time::{Duration, Instant};
     if !std::path::Path::new(path).is_file() { return (0, 0); }
-    let mut child = match Command::new("ffprobe")
+    let mut child = match bg_cmd("ffprobe")
         .args(["-v", "error", "-select_streams", "v:0", "-show_streams", path])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

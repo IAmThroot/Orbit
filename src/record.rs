@@ -5,7 +5,7 @@ use std::{
     cell::RefCell,
     io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     sync::mpsc::{sync_channel, SyncSender},
     time::{Duration, Instant},
@@ -99,7 +99,7 @@ fn start(w: i32, h: i32, source: Option<&str>, out_dir: Option<&Path>, start_pos
     let n = JOB_COUNTER.fetch_add(1, Ordering::Relaxed);
     let file = dir.join(format!("view-{secs}-{n}.mkv"));
 
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::extras::bg_cmd("ffmpeg");
     cmd.args([
         "-v", "error", "-y",
         "-framerate", &FPS.to_string(),
