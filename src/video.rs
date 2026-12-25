@@ -254,14 +254,30 @@ pub fn attach(app: &App, player: Rc<RefCell<Mpv>>, camera: Rc<RefCell<Camera>>, 
     let mut state: Option<Gl> = None;
     app.window().set_rendering_notifier(move |phase, api| match phase {
         slint::RenderingState::RenderingSetup => {
-            let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else { panic!("OpenGL required") };
+            let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api else {
+                eprintln!("video: OpenGL backend required; rendering disabled");
+                return;
+            };
             unsafe {
                 let gl = glow::Context::from_loader_function_cstr(|s| get_proc_address(s));
-                let program = gl.create_program().unwrap();
+                crate::diag::log(format!(
+                    "video: GL {} | {} | {}",
+                    gl.get_parameter_string(glow::VENDOR),
+                    gl.get_parameter_string(glow::RENDERER),
+                    gl.get_parameter_string(glow::VERSION),
+                ));
+                let Ok(program) = gl.create_program() else {
+                    eprintln!("video: failed to create GL program; rendering disabled");
+                    return;
+                };
                 let mut shaders = Vec::new();
                 let mut setup_ok = true;
                 for (kind, src) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
-                    let shader = gl.create_shader(kind).unwrap();
+                    let Ok(shader) = gl.create_shader(kind) else {
+                        eprintln!("video: failed to create GL shader");
+                        setup_ok = false;
+                        break;
+                    };
                     gl.shader_source(shader, src);
                     gl.compile_shader(shader);
                     if !gl.get_shader_compile_status(shader) {
@@ -283,7 +299,11 @@ pub fn attach(app: &App, player: Rc<RefCell<Mpv>>, camera: Rc<RefCell<Camera>>, 
                     gl.delete_program(program);
                     return;
                 }
-                let vao = gl.create_vertex_array().unwrap();
+                let Ok(vao) = gl.create_vertex_array() else {
+                    eprintln!("video: failed to create GL VAO; rendering disabled");
+                    gl.delete_program(program);
+                    return;
+                };
                 if !player.borrow_mut().init_gl(get_proc_address) {
                     eprintln!("video: mpv GL context failed; rendering disabled");
                     gl.delete_vertex_array(vao);

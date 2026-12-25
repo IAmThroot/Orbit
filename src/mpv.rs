@@ -44,17 +44,17 @@ pub struct Mpv {
 }
 
 impl Mpv {
-    pub fn new() -> Self {
+    pub fn try_new() -> Option<Self> {
         // On Linux (especially Wayland/KDE), libmpv's OpenGL render context
         // lacks a native WL_DISPLAY/X11_DISPLAY handle for zero-copy VAAPI/CUDA
         // interop, so `hwdec=auto-copy` is required for reliable 2K/4K/8K HW decoding.
         let default_hwdec = if cfg!(target_os = "linux") { "auto-copy" } else { "auto" };
-        Self::with(&[
+        Self::try_with(&[
             ("vo", "libmpv"),
             ("hwdec", default_hwdec),
             ("hwdec-codecs", "all"),
             ("vd-lavc-threads", "0"),
-            ("audio-buffer", "0.2"),
+            ("audio-buffer", "0.5"),
             ("video-sync", "audio"),
             ("framedrop", "vo"),
             ("keep-open", "yes"),
@@ -62,6 +62,11 @@ impl Mpv {
             ("volume-max", "200"),
         ])
     }
+    #[allow(dead_code)]
+    pub fn new() -> Self {
+        Self::try_new().expect("mpv_create/mpv_initialize failed")
+    }
+    #[allow(dead_code)]
     pub fn with(options: &[(&str, &str)]) -> Self {
         Self::try_with(options).expect("mpv_create/mpv_initialize failed")
     }
@@ -74,8 +79,14 @@ impl Mpv {
                 return None;
             }
             for &(n, v) in options.iter().chain(&[("terminal", "yes"), ("msg-level", "all=warn")]) {
-                let (n, v) = (CString::new(n).unwrap(), CString::new(v).unwrap());
-                mpv_set_option_string(h, n.as_ptr(), v.as_ptr());
+                let (Ok(cn), Ok(cv)) = (CString::new(n), CString::new(v)) else {
+                    eprintln!("mpv: skipping option with interior NUL: {n}");
+                    continue;
+                };
+                let r = mpv_set_option_string(h, cn.as_ptr(), cv.as_ptr());
+                if r < 0 {
+                    eprintln!("mpv: failed to set option {n}={v} (err {r})");
+                }
             }
             if mpv_initialize(h) < 0 {
                 eprintln!("mpv: mpv_initialize failed");
@@ -147,7 +158,10 @@ impl Mpv {
         let owned: Vec<CString> = args.iter().filter_map(|a| CString::new(*a).ok()).collect();
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
         ptrs.push(null());
-        unsafe { mpv_command(self.h, ptrs.as_ptr()); }
+        let r = unsafe { mpv_command(self.h, ptrs.as_ptr()) };
+        if r < 0 {
+            eprintln!("mpv: command {:?} failed (err {r})", args);
+        }
     }
     pub fn number(&self, name: &str) -> f64 {
         self.number_fast(name)

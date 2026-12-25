@@ -63,7 +63,7 @@ fn run_job(job: Job) {
         "-nostdin", "-v", "error", "-y",
         "-ss", &ss, "-i", &job.src,
         "-frames:v", "1", "-vf", "scale=240:-1",
-        "-q:v", "5",
+        "-q:v", "5", "-f", "image2", "-update", "1",
     ])
     .arg(&tmp)
     .stdin(Stdio::null())
@@ -161,7 +161,17 @@ fn cache_dir() -> PathBuf {
 
 fn key_path(path: &str, at_sec: Option<f64>) -> PathBuf {
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    "v2".hash(&mut h);
     path.hash(&mut h);
+    if let Ok(meta) = std::fs::metadata(path) {
+        meta.len().hash(&mut h);
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        mtime.hash(&mut h);
+    }
     if let Some(t) = at_sec {
         (t.round() as i64).hash(&mut h);
     }

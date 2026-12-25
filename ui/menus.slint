@@ -16,14 +16,13 @@ export component CustomMenuBar inherits Rectangle {
         padding-left: 6px; padding-right: 6px; spacing: 2px;
         alignment: start;
         CMenuBtn { label: "File"; active: root.open-menu == 1; clicked => { root.open-menu = root.open-menu == 1 ? 0 : 1; } hovered => { if (root.open-menu != 0) { root.open-menu = 1; } } }
-        CMenuBtn { label: "View"; active: root.open-menu == 2; clicked => { root.open-menu = root.open-menu == 2 ? 0 : 2; } hovered => { if (root.open-menu != 0) { root.open-menu = 2; } } }
-        CMenuBtn { label: "Playback"; active: root.open-menu == 3; clicked => { root.open-menu = root.open-menu == 3 ? 0 : 3; } hovered => { if (root.open-menu != 0) { root.open-menu = 3; } } }
-        CMenuBtn { label: "Audio"; active: root.open-menu == 4; clicked => { root.open-menu = root.open-menu == 4 ? 0 : 4; } hovered => { if (root.open-menu != 0) { root.open-menu = 4; } } }
-        CMenuBtn { label: "Subtitle"; active: root.open-menu == 5; clicked => { root.open-menu = root.open-menu == 5 ? 0 : 5; } hovered => { if (root.open-menu != 0) { root.open-menu = 5; } } }
-        CMenuBtn { label: "Video"; active: root.open-menu == 6; clicked => { root.open-menu = root.open-menu == 6 ? 0 : 6; } hovered => { if (root.open-menu != 0) { root.open-menu = 6; } } }
-        CMenuBtn { label: "VR"; active: root.open-menu == 7; clicked => { root.open-menu = root.open-menu == 7 ? 0 : 7; } hovered => { if (root.open-menu != 0) { root.open-menu = 7; } } }
-        CMenuBtn { label: "Theme"; active: root.open-menu == 8; clicked => { root.open-menu = root.open-menu == 8 ? 0 : 8; } hovered => { if (root.open-menu != 0) { root.open-menu = 8; } } }
-        CMenuBtn { label: "Tools"; active: root.open-menu == 9; clicked => { root.open-menu = root.open-menu == 9 ? 0 : 9; } hovered => { if (root.open-menu != 0) { root.open-menu = 9; } } }
+        CMenuBtn { label: "Library"; active: root.open-menu == 2; clicked => { root.open-menu = root.open-menu == 2 ? 0 : 2; } hovered => { if (root.open-menu != 0) { root.open-menu = 2; } } }
+        CMenuBtn { label: "View"; active: root.open-menu == 3; clicked => { root.open-menu = root.open-menu == 3 ? 0 : 3; } hovered => { if (root.open-menu != 0) { root.open-menu = 3; } } }
+        CMenuBtn { label: "Playback"; active: root.open-menu == 4; clicked => { root.open-menu = root.open-menu == 4 ? 0 : 4; } hovered => { if (root.open-menu != 0) { root.open-menu = 4; } } }
+        CMenuBtn { label: "Audio"; active: root.open-menu == 5; clicked => { root.open-menu = root.open-menu == 5 ? 0 : 5; } hovered => { if (root.open-menu != 0) { root.open-menu = 5; } } }
+        CMenuBtn { label: "Subtitle"; active: root.open-menu == 6; clicked => { root.open-menu = root.open-menu == 6 ? 0 : 6; } hovered => { if (root.open-menu != 0) { root.open-menu = 6; } } }
+        CMenuBtn { label: "Video"; active: root.open-menu == 7; clicked => { root.open-menu = root.open-menu == 7 ? 0 : 7; } hovered => { if (root.open-menu != 0) { root.open-menu = 7; } } }
+        CMenuBtn { label: "Tools"; active: root.open-menu == 8; clicked => { root.open-menu = root.open-menu == 8 ? 0 : 8; } hovered => { if (root.open-menu != 0) { root.open-menu = 8; } } }
     }
 }
 
@@ -87,13 +86,12 @@ export component CustomDropdown inherits Rectangle {
     Rectangle {
         x: root.open-menu == 1 ? 6px
          : root.open-menu == 2 ? 44px
-         : root.open-menu == 3 ? 90px
-         : root.open-menu == 4 ? 156px
-         : root.open-menu == 5 ? 206px
+         : root.open-menu == 3 ? 104px
+         : root.open-menu == 4 ? 150px
+         : root.open-menu == 5 ? 218px
          : root.open-menu == 6 ? 268px
-         : root.open-menu == 7 ? 318px
-         : root.open-menu == 8 ? 354px
-         : 410px;
+         : root.open-menu == 7 ? 330px
+         : 380px;
         y: 28px;
         width: 244px;
         height: min(dd-content.preferred-height + 10px, parent.height - 44px);
@@ -123,16 +121,29 @@ export component CustomDropdown inherits Rectangle {
                 }
                 if root.open-menu == 2: VerticalLayout {
                     spacing: 1px;
-                    CMenuItem { label: "Library & Files"; checked: root.panel == 6; clicked => { root.close(); root.action("panel 6"); } }
-                    CMenuItem { label: "Playlist"; checked: root.panel == 1; clicked => { root.close(); root.action("panel 1"); } }
-                    CMenuItem { label: "Bookmarks"; checked: root.panel == 3; clicked => { root.close(); root.action("panel 3"); } }
-                    CMenuItem { label: "History"; checked: root.panel == 2; clicked => { root.close(); root.action("panel 2"); } }
+                    CMenuItem { label: "Open Library"; shortcut: "Ctrl+Shift+L"; checked: root.panel == 6; clicked => { root.close(); root.action("switch-panel 6"); } }
+                    CMenuItem { label: "Playlist Queue"; shortcut: "Ctrl+P"; checked: root.panel == 1; clicked => { root.close(); root.action("switch-panel 1"); } }
+                    CMenuItem { label: "Scene Bookmarks"; shortcut: "Ctrl+Shift+B"; checked: root.panel == 3; clicked => { root.close(); root.action("switch-panel 3"); } }
+                    CMenuItem { label: "Add Bookmark"; shortcut: "Ctrl+B"; clicked => { root.close(); root.action("bookmark"); } }
+                    CMenuItem { label: "History"; shortcut: "Ctrl+H"; checked: root.panel == 2; clicked => { root.close(); root.action("switch-panel 2"); } }
                     CMenuItem { label: "Cast to device"; checked: root.panel == 5; clicked => { root.close(); root.action("panel 5"); } }
                     CMenuSep { }
-                    CMenuItem { label: "Picture-in-Picture"; shortcut: "Alt+P"; checked: root.pip-mode; clicked => { root.close(); root.action("toggle-pip"); } }
-                    CMenuItem { label: "Media Info / Stats"; shortcut: "I"; checked: root.show-stats; clicked => { root.close(); root.action("toggle-stats"); } }
+                    CMenuItem { label: "Add Folder to Library..."; clicked => { root.close(); root.action("lib-add-folder"); } }
+                    CMenuItem { label: "Rescan Library"; shortcut: "F5"; clicked => { root.close(); root.action("lib-rescan"); } }
                 }
                 if root.open-menu == 3: VerticalLayout {
+                    spacing: 1px;
+                    CMenuItem { label: "Fullscreen"; shortcut: "F / Enter"; checked: root.full; clicked => { root.close(); root.action("fullscreen"); } }
+                    CMenuItem { label: "Picture-in-Picture"; shortcut: "Alt+P"; checked: root.pip-mode; clicked => { root.close(); root.action("toggle-pip"); } }
+                    CMenuItem { label: "Media Info / Stats"; shortcut: "I"; checked: root.show-stats; clicked => { root.close(); root.action("toggle-stats"); } }
+                    CMenuSep { }
+                    Text { text: "  Theme"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
+                    CMenuItem { label: "Dark"; checked: Theme.id == 0; clicked => { root.close(); root.setting-changed("theme", 0); } }
+                    CMenuItem { label: "Light"; checked: Theme.id == 1; clicked => { root.close(); root.setting-changed("theme", 1); } }
+                    CMenuItem { label: "Aero"; checked: Theme.id == 2; clicked => { root.close(); root.setting-changed("theme", 2); } }
+                    CMenuItem { label: "VLC-like"; checked: Theme.id == 3; clicked => { root.close(); root.setting-changed("theme", 3); } }
+                }
+                if root.open-menu == 4: VerticalLayout {
                     spacing: 1px;
                     CMenuItem { label: "Play / Pause"; shortcut: "Space"; clicked => { root.close(); root.pause(); } }
                     CMenuItem { label: "Previous"; clicked => { root.close(); root.action("previous"); } }
@@ -160,7 +171,7 @@ export component CustomDropdown inherits Rectangle {
                     CMenuItem { label: "Disc menu"; clicked => { root.close(); root.action("discnav menu"); } }
                     CMenuItem { label: "Add bookmark"; shortcut: "B"; clicked => { root.close(); root.action("bookmark"); } }
                 }
-                if root.open-menu == 4: VerticalLayout {
+                if root.open-menu == 5: VerticalLayout {
                     spacing: 1px;
                     CMenuItem { label: "Next audio track"; clicked => { root.close(); root.action("cycle audio"); } }
                     for lbl[i] in root.audio-track-labels: CMenuItem {
@@ -181,9 +192,9 @@ export component CustomDropdown inherits Rectangle {
                     CMenuItem { label: "Volume down (-5%)"; shortcut: "Ctrl+Down"; clicked => { root.close(); root.volume-delta(-5); } }
                     CMenuSep { }
                     CMenuItem { label: "Equalizer & Loudness..."; clicked => { root.close(); root.action("open-audio-win"); } }
-                    CMenuItem { label: "Audio & Sync settings..."; clicked => { root.close(); root.open-settings(3); } }
+                    CMenuItem { label: "Audio & Sync settings..."; clicked => { root.close(); root.open-settings(4); } }
                 }
-                if root.open-menu == 5: VerticalLayout {
+                if root.open-menu == 6: VerticalLayout {
                     spacing: 1px;
                     CMenuItem { label: "Load subtitle file..."; clicked => { root.close(); root.action("open-sub"); } }
                     CMenuItem { label: "Next subtitle track"; clicked => { root.close(); root.action("cycle sub"); } }
@@ -211,9 +222,9 @@ export component CustomDropdown inherits Rectangle {
                     CMenuItem { label: "Color: Yellow"; checked: root.sub-color-idx == 3; clicked => { root.close(); root.setting-changed("sub-color", 3); } }
                     CMenuItem { label: "BG: Transparent"; checked: root.sub-bg-idx == 0; clicked => { root.close(); root.setting-changed("sub-bg", 0); } }
                     CMenuItem { label: "BG: Translucent"; checked: root.sub-bg-idx == 3; clicked => { root.close(); root.setting-changed("sub-bg", 3); } }
-                    CMenuItem { label: "Subtitle settings..."; clicked => { root.close(); root.open-settings(1); } }
+                    CMenuItem { label: "Subtitle settings..."; clicked => { root.close(); root.open-settings(2); } }
                 }
-                if root.open-menu == 6: VerticalLayout {
+                if root.open-menu == 7: VerticalLayout {
                     spacing: 1px;
                     CMenuItem { label: "Fullscreen"; shortcut: "F / Enter"; checked: root.full; clicked => { root.close(); root.action("fullscreen"); } }
                     CMenuItem { label: "Deinterlace"; checked: root.cur-deint; clicked => { root.close(); root.action("cycle deinterlace"); } }
@@ -248,9 +259,8 @@ export component CustomDropdown inherits Rectangle {
                     CMenuItem { label: "Sharp (ewa_lanczossharp)"; checked: root.upscaler-idx == 1; clicked => { root.close(); root.setting-changed("upscaler", 1); } }
                     CMenuItem { label: "CAS Sharpen (GLSL)"; checked: root.upscaler-idx == 4; clicked => { root.close(); root.setting-changed("upscaler", 4); } }
                     CMenuItem { label: "Deband + Sharpen (GLSL)"; checked: root.upscaler-idx == 5; clicked => { root.close(); root.setting-changed("upscaler", 5); } }
-                }
-                if root.open-menu == 7: VerticalLayout {
-                    spacing: 1px;
+                    CMenuSep { }
+                    Text { text: "  VR / 3D"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }
                     CMenuItem { label: "Flat"; checked: root.projection == 0; clicked => { root.close(); root.set-projection(0); } }
                     CMenuItem { label: "360°"; checked: root.projection == 1; clicked => { root.close(); root.set-projection(1); } }
                     CMenuItem { label: "180°"; checked: root.projection == 2; clicked => { root.close(); root.set-projection(2); } }
@@ -273,14 +283,8 @@ export component CustomDropdown inherits Rectangle {
                 }
                 if root.open-menu == 8: VerticalLayout {
                     spacing: 1px;
-                    CMenuItem { label: "Dark"; checked: Theme.id == 0; clicked => { root.close(); root.setting-changed("theme", 0); } }
-                    CMenuItem { label: "Light"; checked: Theme.id == 1; clicked => { root.close(); root.setting-changed("theme", 1); } }
-                    CMenuItem { label: "Aero"; checked: Theme.id == 2; clicked => { root.close(); root.setting-changed("theme", 2); } }
-                    CMenuItem { label: "VLC-like"; checked: Theme.id == 3; clicked => { root.close(); root.setting-changed("theme", 3); } }
-                }
-                if root.open-menu == 9: VerticalLayout {
-                    spacing: 1px;
-                    CMenuItem { label: "Settings..."; clicked => { root.close(); root.open-settings(0); } }
+                    CMenuItem { label: "Settings..."; shortcut: "Ctrl+,"; clicked => { root.close(); root.open-settings(0); } }
+                    CMenuItem { label: "Diagnostics & Log..."; clicked => { root.close(); root.open-settings(7); } }
                     CMenuItem { label: "Keyboard shortcuts"; clicked => { root.close(); root.open-help(); } }
                     CMenuSep { }
                     Text { text: "  Gamepad"; font-size: 10px; font-weight: 600; opacity: 0.6; height: 18px; vertical-alignment: center; }

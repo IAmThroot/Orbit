@@ -2,6 +2,47 @@
 
 All notable changes to Orbit are documented in this file.
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- **Multi-Layer Media Probing (`src/probe.rs`)**: Single `ffprobe -v error -show_format -show_streams -of json` pipeline extracting container metadata (Layer 1), video stream info (Layer 2: width, height, fps, `pix_fmt`, codec, SAR/DAR), spatial metadata (Layer 3: equirectangular, half-equirectangular, cubemap, EAC, cylindrical, fisheye, SBS/TB), audio metadata (Layer 5: codec, channels, layout, ambisonic hint), and confidence-ordered `DetectSource` (`Manual > Metadata > Visual > Filename > Unknown`). Includes `stream.tags` parsing and `2:1 + SBS` → VR180 inference, plus `PROBE_VERSION` cache invalidation.
+- **Opt-in Visual Stereo Check (Layer 4)**: **Visual SBS/TB check on rescan** checkbox (default off) using lightweight `64×32` grayscale Pearson correlation for untagged SBS/TB files.
+- **Hybrid Full-Canvas Library + Right Playlist Queue**:
+  - **Library**, **History**, and **Bookmarks** expand to a spacious full-canvas view with a **`← Player`** button and a responsive multi-column `ThumbCard` grid (`Flickable` using `content-width` / `content-height`).
+  - **Playlist** and **Cast** stay docked as a 320px right-hand queue next to video playback (ideal for quick `.m3u8` channel switching).
+  - Multi-badge `ThumbCard`: VR badge (top-left, VR-only), resolution badge (`4K`/`8K`/`1080p`, bottom-left), codec badge (`HEVC`/`AV1`/`H264`/`VP9`, bottom-right), green **Watched** checkmark (top-right, ≥95%), and playback progress bar.
+  - Filter chips: `All · 2D · VR · 180° · 360° · Unwatched · Watched · 4K+`.
+  - Removable indexed library folder chips (`×`) wired to `remove_library_folder()`.
+- **Centered Transport Overlay & Sleek Bottom Dock**: Auto-hiding top and bottom bars during active playback (kept visible when stopped, paused, hovering a bar, or menu open), centered translucent circular `Prev / ↺10 / Play / ↻10 / Next` overlay, buffered timeline progress track (`demuxer-cache-duration`), wider seek hover area, VR **Quick Presets** (`2D`, `180° SBS`, `360° SBS`, `180° Anaglyph`), **Show FOV radar** toggle, bottom-bar **PiP** button, and VR detection toasts.
+- **Playlist, Bookmarks & History Polish**: **Next up** preview, **Shuffle** & **Sort** (preserving active index), inline **Clear playlist? [Yes] [Cancel]** confirmation, pinned **Add Folder / Add Files** footer, auto-clear playlist on exit (use **Import/Export .m3u8** for saved playlists), **Keep history** checkbox, **Clear all** bookmarks button, optional bookmark `note` TSV column, and `Continue watching` / `Completed` labels with EOF + periodic watched tracking.
+- **5-Band Custom Equalizer (`ui/audio.slint`)**: Live frequency-response `Path` curve with `+12 / 0 / -12 dB` gridlines, 5 draggable sliders (`60 Hz`, `250 Hz`, `1 kHz`, `4 kHz`, `12 kHz`) persisted via `eq-bands`, **Reset all** button, and visually separated **Loudness Normalization** and **Audio Delay** cards.
+- **Diagnostics & Console Log (`src/diag.rs`)**: Thread-safe ring buffer seeded at startup with Orbit version, OS/arch, distro/Windows build, display info, CPU model/threads, total RAM, GPU/`hw_detect`, GL vendor/renderer/version, and `ffmpeg`/`ffprobe` status — copyable from **Settings → Advanced & Diagnostics**.
+- **8-Page Settings Window (`ui/settings.slint`)**: Reorganized into *General & Appearance* (opens first), *Video & Hardware*, *Subtitles*, *VR Projections*, *Audio & Sync*, *Capture & Network*, *Shortcuts*, and *Advanced & Diagnostics*.
+- **8-Menu Top Bar (`ui/menus.slint`)**: Reorganized into `File · Library · View · Playback · Audio · Subtitle · Video · Tools` (with **Theme** inside **View**, **VR / 3D** inside **Video**, and **Subtitle** kept separate).
+- **Drag-and-Drop Playback**: Opens dropped files on Windows and X11 via `winit`'s `WindowEvent::DroppedFile` (`WINIT_UNIX_BACKEND=x11` on Linux Wayland).
+- **New Shortcuts**: `Ctrl+Shift+L` (Library), `Ctrl+P` (Playlist), `Ctrl+H` (History), `Ctrl+Shift+B` (Bookmarks), `Ctrl+B` (Add Bookmark), `Ctrl+E` (Audio/EQ), `Alt+G` (FOV Radar), `F5` (Rescan Library), `Ctrl+,` (Settings), `Ctrl+Shift+S` (Shuffle Playlist).
+
+### Fixed
+- **Reliability & Safety Hardening**:
+  - `src/library.rs`: `write_atomic()` now returns `std::io::Result<()>`, uses unique temp names, cleans up on failure, and logs errors; `data_dir()` checks `XDG_DATA_HOME` (Linux) and `USERPROFILE` (Windows).
+  - `src/thumbs.rs` & `src/extras.rs`: Added `-f image2 -update 1` to `ffmpeg` `.part` outputs (fixing missing seek hover previews and thumbnails) and included file `size` + `modified` + `"v2"` in thumbnail cache keys.
+  - `src/mpv.rs` & `src/video.rs`: Logs non-zero `mpv_set_option_string` / `mpv_command` error codes, shows an `rfd` error dialog if `libmpv` fails to initialize, and removes `.unwrap()` / `panic!` from GL setup.
+  - `src/record.rs`: Captures and surfaces `ffmpeg` spawn/finalization errors as UI toasts.
+  - Increased `audio-buffer` from `0.2` to `0.5` s to reduce VR audio underruns on both Linux and Windows.
+- **VR & Aspect/Crop Fixes**:
+  - Replaced removed `video-aspect-mode` with `video-aspect-method` (`mpv v0.42`).
+  - Wrapped `pad`/`crop` expressions in `lavfi=[...]` with proper single-quoting inside `max(...)` / `min(...)`.
+  - Disabled/auto-cleared CPU `lavfi` Extend/Crop filters in VR mode to preserve GPU speed.
+  - Fixed `last_vr_saved_path` tracking so switching from a VR video never poisons a 2D file's `vr_prefs.tsv`.
+  - Fixed FOV degrees updating immediately in `on_zoom` / `on_recenter`.
+  - Fixed Windows Precision Touchpad pinch-to-zoom (`Ctrl+Wheel`) zooming VR instead of changing volume (`Shift+Scroll` adjusts volume in VR).
+- **PiP & UI Fixes**:
+  - Added **PiP seek bar** (no hover thumbnails), **Mute** button, return-to-main/close corner buttons, `Alt+Drag`/`Ctrl+Drag` move for VR videos, and curved bottom-right resize arc grip.
+  - Fixed stuck Slint pointer grab after native Wayland/KWin `drag_resize_window` / `drag_window` by deferring and dispatching a synthetic `PointerReleased`.
+  - Fixed centered floating transport overlay width (`282px`) in windowed and fullscreen modes.
+  - Left-clicking the video closes any open sidebar tab; hovering either bar keeps both bars visible.
+  - Refined Dark theme toward deep charcoal (`#101218` / `#12141b` / `#191c25`).
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

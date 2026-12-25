@@ -4,16 +4,23 @@ import { Theme, SettingRow } from "theme.slint";
 export component AudioWindow inherits Window {
     title: "Audio & Equalizer";
     icon: @image-url("../assets/icons/orbit.svg");
-    preferred-width: 400px; preferred-height: 230px;
-    min-width: 340px; min-height: 210px;
+    preferred-width: 480px; preferred-height: 440px;
+    min-width: 420px; min-height: 400px;
     always-on-top: true;
 
     in property <[string]> eq-preset-opts;
     in-out property <int> eq-preset-idx;
+    in-out property <float> eq-b0: 0;
+    in-out property <float> eq-b1: 0;
+    in-out property <float> eq-b2: 0;
+    in-out property <float> eq-b3: 0;
+    in-out property <float> eq-b4: 0;
     in-out property <bool> loudness-norm;
     in-out property <int> primary-audio-delay-ms;
 
     callback setting-changed(string, int);
+    callback eq-band-changed(int, float);
+    callback eq-reset();
     callback close-requested();
 
     FocusScope {
@@ -26,37 +33,134 @@ export component AudioWindow inherits Window {
             background: Theme.panel-bg;
             VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Text { text: "Audio & Equalizer"; font-size: 15px; font-weight: 700; }
-                SettingRow {
-                    label: "Equalizer preset";
-                    model: root.eq-preset-opts;
-                    current-index <=> root.eq-preset-idx;
-                    selected(i) => { root.setting-changed("eq-preset", i); }
+                HorizontalLayout {
+                    Text { text: "Audio & Equalizer"; font-size: 16px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "Reset all"; clicked => { root.eq-reset(); } }
                 }
-                CheckBox {
-                    text: "Loudness equalization (Night Mode / dynaudnorm)";
-                    checked <=> root.loudness-norm;
-                    toggled => { root.setting-changed("loudness-norm", self.checked ? 1 : 0); }
-                }
-                VerticalLayout {
-                    spacing: 4px;
-                    Text { text: "Audio delay: " + root.primary-audio-delay-ms + " ms"; font-size: 12px; }
-                    Slider {
-                        minimum: -500; maximum: 500;
-                        value: root.primary-audio-delay-ms;
-                        changed(v) => {
-                            root.primary-audio-delay-ms = Math.round(v);
-                            root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms);
+
+                // Equalizer Card
+                Rectangle {
+                    border-radius: Theme.corner;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 10px; spacing: 8px;
+                        SettingRow {
+                            label: "Equalizer preset";
+                            model: root.eq-preset-opts;
+                            current-index <=> root.eq-preset-idx;
+                            selected(i) => { root.setting-changed("eq-preset", i); }
+                        }
+                        // Visual 5-band frequency-response curve
+                        Rectangle {
+                            height: 68px;
+                            border-radius: 6px;
+                            background: #0b0d12cc;
+                            border-width: 1px;
+                            border-color: #ffffff18;
+                            // Gridlines (+12, 0, -12 dB)
+                            Rectangle { x: 28px; y: 10px; width: parent.width - 36px; height: 1px; background: #ffffff18; }
+                            Rectangle { x: 28px; y: 34px; width: parent.width - 36px; height: 1px; background: #ffffff33; }
+                            Rectangle { x: 28px; y: 58px; width: parent.width - 36px; height: 1px; background: #ffffff18; }
+                            Text { x: 4px; y: 4px; text: "+12"; font-size: 8px; color: #ffffff88; }
+                            Text { x: 8px; y: 28px; text: "0"; font-size: 8px; color: #ffffffaa; }
+                            Text { x: 4px; y: 52px; text: "-12"; font-size: 8px; color: #ffffff88; }
+                            // Response polyline
+                            Path {
+                                x: 34px; y: 10px;
+                                width: parent.width - 48px;
+                                height: 48px;
+                                stroke: Theme.accent;
+                                stroke-width: 2px;
+                                viewbox-x: 0; viewbox-y: 0;
+                                viewbox-width: 100; viewbox-height: 24;
+                                MoveTo { x: 0;   y: 12 - root.eq-b0; }
+                                LineTo { x: 25;  y: 12 - root.eq-b1; }
+                                LineTo { x: 50;  y: 12 - root.eq-b2; }
+                                LineTo { x: 75;  y: 12 - root.eq-b3; }
+                                LineTo { x: 100; y: 12 - root.eq-b4; }
+                            }
+                        }
+                        // 5 custom draggable band sliders
+                        VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "60 Hz"; width: 44px; font-size: 11px; vertical-alignment: center; }
+                                Slider { minimum: -12; maximum: 12; value <=> root.eq-b0; changed(v) => { root.eq-band-changed(0, v); } }
+                                Text { text: (root.eq-b0 > 0 ? "+" : "") + Math.round(root.eq-b0) + " dB"; width: 44px; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "250 Hz"; width: 44px; font-size: 11px; vertical-alignment: center; }
+                                Slider { minimum: -12; maximum: 12; value <=> root.eq-b1; changed(v) => { root.eq-band-changed(1, v); } }
+                                Text { text: (root.eq-b1 > 0 ? "+" : "") + Math.round(root.eq-b1) + " dB"; width: 44px; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "1 kHz"; width: 44px; font-size: 11px; vertical-alignment: center; }
+                                Slider { minimum: -12; maximum: 12; value <=> root.eq-b2; changed(v) => { root.eq-band-changed(2, v); } }
+                                Text { text: (root.eq-b2 > 0 ? "+" : "") + Math.round(root.eq-b2) + " dB"; width: 44px; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "4 kHz"; width: 44px; font-size: 11px; vertical-alignment: center; }
+                                Slider { minimum: -12; maximum: 12; value <=> root.eq-b3; changed(v) => { root.eq-band-changed(3, v); } }
+                                Text { text: (root.eq-b3 > 0 ? "+" : "") + Math.round(root.eq-b3) + " dB"; width: 44px; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "12 kHz"; width: 44px; font-size: 11px; vertical-alignment: center; }
+                                Slider { minimum: -12; maximum: 12; value <=> root.eq-b4; changed(v) => { root.eq-band-changed(4, v); } }
+                                Text { text: (root.eq-b4 > 0 ? "+" : "") + Math.round(root.eq-b4) + " dB"; width: 44px; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        Button { text: "-10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms - 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
-                        Button { text: "Reset"; clicked => { root.primary-audio-delay-ms = 0; root.setting-changed("primary-audio-delay-ms", 0); } }
-                        Button { text: "+10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms + 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Close"; clicked => { root.close-requested(); } }
+                }
+
+                // Loudness Normalization Card (separated from EQ)
+                Rectangle {
+                    border-radius: Theme.corner;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 10px; spacing: 4px;
+                        CheckBox {
+                            text: "Loudness normalization (Night Mode / dynaudnorm)";
+                            checked <=> root.loudness-norm;
+                            toggled => { root.setting-changed("loudness-norm", self.checked ? 1 : 0); }
+                        }
+                    }
+                }
+
+                // Audio Delay Card
+                Rectangle {
+                    border-radius: Theme.corner;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 10px; spacing: 4px;
+                        Text { text: "Audio delay: " + root.primary-audio-delay-ms + " ms"; font-size: 12px; }
+                        Slider {
+                            minimum: -500; maximum: 500;
+                            value: root.primary-audio-delay-ms;
+                            changed(v) => {
+                                root.primary-audio-delay-ms = Math.round(v);
+                                root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms);
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Button { text: "-10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms - 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                            Button { text: "Reset"; clicked => { root.primary-audio-delay-ms = 0; root.setting-changed("primary-audio-delay-ms", 0); } }
+                            Button { text: "+10 ms"; clicked => { root.primary-audio-delay-ms = clamp(root.primary-audio-delay-ms + 10, -500, 500); root.setting-changed("primary-audio-delay-ms", root.primary-audio-delay-ms); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Button { text: "Close"; clicked => { root.close-requested(); } }
+                        }
                     }
                 }
             }

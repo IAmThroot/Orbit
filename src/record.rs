@@ -34,6 +34,18 @@ thread_local!(static STATE: RefCell<State> = RefCell::default());
 /// Cross-thread mirror of `wanted` (toggle runs on the UI thread,
 /// `frame()` on the render thread) so callers can skip work cheaply.
 static RECORDING: AtomicBool = AtomicBool::new(false);
+static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_error(msg: String) {
+    eprintln!("record: {msg}");
+    if let Ok(mut guard) = LAST_ERROR.lock() {
+        *guard = Some(msg);
+    }
+}
+
+pub fn take_error() -> Option<String> {
+    LAST_ERROR.lock().ok().and_then(|mut g| g.take())
+}
 
 pub fn is_recording() -> bool {
     RECORDING.load(Ordering::Relaxed)
@@ -119,12 +131,13 @@ fn start(w: i32, h: i32, source: Option<&str>, out_dir: Option<&Path>, start_pos
     if source.is_some() {
         cmd.args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
     }
-    let mut child = cmd
-        .arg(file)
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| eprintln!("ffmpeg: {e}"))
-        .ok()?;
+    let mut child = match cmd.arg(file).stdin(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            set_error(format!("Recording failed to start (ffmpeg: {e})"));
+            return None;
+        }
+    };
 
     let mut input = child.stdin.take()?;
     let (frames, queue) = sync_channel::<Vec<u8>>(4);
@@ -135,7 +148,15 @@ fn start(w: i32, h: i32, source: Option<&str>, out_dir: Option<&Path>, start_pos
             }
         }
         drop(input);
-        let _ = child.wait();
+        match child.wait() {
+            Ok(status) if !status.success() => {
+                set_error(format!("Recording failed to finalize (ffmpeg exited with {status})"));
+            }
+            Err(e) => {
+                set_error(format!("Recording wait failed: {e}"));
+            }
+            _ => {}
+        }
     });
     Some(Job {
         frames,

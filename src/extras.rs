@@ -194,9 +194,12 @@ pub struct Prefs {
     pub renderer_idx: i32,
     pub upscaler_idx: i32,
     pub capture_dir: String,
+    pub keep_history: bool,
+    pub visual_stereo_detect: bool,
     pub clear_history_on_exit: bool,
     pub show_welcome: bool,
     pub eq_preset_idx: i32,
+    pub eq_bands: [f32; 5],
     pub loudness_norm: bool,
     pub primary_audio_delay_ms: i32,
     pub tls_verify_off: bool,
@@ -223,9 +226,12 @@ impl Default for Prefs {
             renderer_idx: 0,      // OpenGL (VR Shader)
             upscaler_idx: 0,
             capture_dir: crate::library::default_videos_dir().to_string_lossy().into_owned(),
+            keep_history: true,
+            visual_stereo_detect: false,
             clear_history_on_exit: false,
             show_welcome: true,
             eq_preset_idx: 0,
+            eq_bands: [0.0; 5],
             loudness_norm: false,
             primary_audio_delay_ms: 0,
             tls_verify_off: false,
@@ -387,6 +393,12 @@ pub fn load_settings(player: &Mpv, second: &mut Second, prefs: &mut Prefs) {
                     prefs.capture_dir = value.to_string();
                 }
             }
+            "keep-history" => {
+                prefs.keep_history = value == "1" || value == "yes";
+            }
+            "visual-stereo-detect" => {
+                prefs.visual_stereo_detect = value == "1" || value == "yes";
+            }
             "clear-history-exit" => {
                 prefs.clear_history_on_exit = value == "1" || value == "yes";
             }
@@ -396,7 +408,17 @@ pub fn load_settings(player: &Mpv, second: &mut Second, prefs: &mut Prefs) {
             "eq-preset" => {
                 if let Ok(v) = value.parse::<i32>() {
                     prefs.eq_preset_idx = v.clamp(0, EQ_PRESET_OPTS.len() as i32 - 1);
+                    prefs.eq_bands = eq_preset_bands(prefs.eq_preset_idx);
                 }
+            }
+            "eq-bands" => {
+                let mut bands = [0.0f32; 5];
+                for (i, part) in value.split(',').take(5).enumerate() {
+                    if let Ok(g) = part.trim().parse::<f32>() {
+                        bands[i] = g.clamp(-12.0, 12.0);
+                    }
+                }
+                prefs.eq_bands = bands;
             }
             "loudness-norm" => {
                 prefs.loudness_norm = value == "1" || value == "yes";
@@ -446,9 +468,15 @@ pub fn save_settings(player: &Mpv, second: &Second, prefs: &Prefs) {
     text.push_str(&format!("renderer\t{}\n", prefs.renderer_idx));
     text.push_str(&format!("upscaler\t{}\n", prefs.upscaler_idx));
     text.push_str(&format!("capture-dir\t{}\n", crate::library::escape_field(&prefs.capture_dir)));
+    text.push_str(&format!("keep-history\t{}\n", if prefs.keep_history { 1 } else { 0 }));
+    text.push_str(&format!("visual-stereo-detect\t{}\n", if prefs.visual_stereo_detect { 1 } else { 0 }));
     text.push_str(&format!("clear-history-exit\t{}\n", if prefs.clear_history_on_exit { 1 } else { 0 }));
     text.push_str(&format!("show-welcome\t{}\n", if prefs.show_welcome { 1 } else { 0 }));
     text.push_str(&format!("eq-preset\t{}\n", prefs.eq_preset_idx));
+    text.push_str(&format!(
+        "eq-bands\t{:.1},{:.1},{:.1},{:.1},{:.1}\n",
+        prefs.eq_bands[0], prefs.eq_bands[1], prefs.eq_bands[2], prefs.eq_bands[3], prefs.eq_bands[4]
+    ));
     text.push_str(&format!("loudness-norm\t{}\n", if prefs.loudness_norm { 1 } else { 0 }));
     text.push_str(&format!("primary-audio-delay-ms\t{}\n", prefs.primary_audio_delay_ms));
     text.push_str(&format!("tls-verify-off\t{}\n", if prefs.tls_verify_off { 1 } else { 0 }));
@@ -460,7 +488,9 @@ pub fn save_settings(player: &Mpv, second: &Second, prefs: &Prefs) {
     text.push_str(&format!("vr-roll\t{}\n", prefs.vr_roll_deg));
     text.push_str(&format!("vr-ipd\t{}\n", prefs.vr_ipd));
     text.push_str(&format!("second-device\t{}\n", crate::library::escape_field(second.device.as_deref().unwrap_or(""))));
-    crate::library::write_atomic(&data_dir().join("settings.tsv"), &text);
+    if let Err(e) = crate::library::write_atomic(&data_dir().join("settings.tsv"), &text) {
+        eprintln!("orbit: failed to save settings.tsv: {e}");
+    }
 }
 
 /// Coalesces settings saves: hot paths (key repeat) only mark dirty;
@@ -521,6 +551,12 @@ pub fn apply_setting(key: &str, idx: i32, player: &Mpv, second: &mut Second, pre
             prefs.upscaler_idx = idx.clamp(0, UPSCALER_OPTS.len() as i32 - 1);
             apply_upscaler(player, prefs.upscaler_idx);
         }
+        "keep-history" => {
+            prefs.keep_history = idx == 1;
+        }
+        "visual-stereo-detect" => {
+            prefs.visual_stereo_detect = idx == 1;
+        }
         "clear-history-exit" => {
             prefs.clear_history_on_exit = idx == 1;
         }
@@ -529,11 +565,12 @@ pub fn apply_setting(key: &str, idx: i32, player: &Mpv, second: &mut Second, pre
         }
         "eq-preset" => {
             prefs.eq_preset_idx = idx.clamp(0, EQ_PRESET_OPTS.len() as i32 - 1);
-            apply_audio_filters(player, prefs.eq_preset_idx, prefs.loudness_norm);
+            prefs.eq_bands = eq_preset_bands(prefs.eq_preset_idx);
+            apply_eq_bands(player, &prefs.eq_bands, prefs.loudness_norm);
         }
         "loudness-norm" => {
             prefs.loudness_norm = idx == 1;
-            apply_audio_filters(player, prefs.eq_preset_idx, prefs.loudness_norm);
+            apply_eq_bands(player, &prefs.eq_bands, prefs.loudness_norm);
         }
         "primary-audio-delay-ms" => {
             let ms = idx.clamp(-500, 500);
@@ -745,7 +782,7 @@ impl Preview {
         let tmp = std::path::PathBuf::from(format!("{}.part", dst.to_string_lossy()));
         let child = bg_cmd("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-ss", &bucket.to_string(), "-i", src,
-                "-frames:v", "1", "-vf", "scale=200:-1"])
+                "-frames:v", "1", "-vf", "scale=200:-1", "-f", "image2", "-update", "1"])
             .arg(&tmp)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -908,7 +945,9 @@ pub fn save_shortcuts(map: &std::collections::HashMap<String, String>) {
             text.push_str(&format!("{id}\t{}\n", crate::library::escape_field(v)));
         }
     }
-    crate::library::write_atomic(&data_dir().join("shortcuts.tsv"), &text);
+    if let Err(e) = crate::library::write_atomic(&data_dir().join("shortcuts.tsv"), &text) {
+        eprintln!("orbit: failed to save shortcuts.tsv: {e}");
+    }
 }
 
 /// Reads spherical and stereo tags with ffprobe: (projection, layout), 0 if unknown.
@@ -921,21 +960,37 @@ pub const EQ_PRESET_OPTS: &[&str] = &[
     "Night",
 ];
 
-pub fn apply_audio_filters(player: &Mpv, eq_idx: i32, norm: bool) {
-    let mut filters: Vec<&str> = Vec::new();
+pub const EQ_BAND_FREQS: [u32; 5] = [60, 250, 1000, 4000, 12000];
+
+pub fn eq_preset_bands(eq_idx: i32) -> [f32; 5] {
     match eq_idx {
-        1 => filters.push("equalizer=f=60:width_type=o:w=1.5:g=6,equalizer=f=120:width_type=o:w=1.5:g=4"),
-        2 => filters.push("equalizer=f=1000:width_type=o:w=1.5:g=4,equalizer=f=2500:width_type=o:w=1.5:g=5"),
-        3 => filters.push("equalizer=f=6000:width_type=o:w=1.5:g=4,equalizer=f=12000:width_type=o:w=1.5:g=5"),
-        4 => filters.push("equalizer=f=60:width_type=o:w=1.5:g=5,equalizer=f=2000:width_type=o:w=1.5:g=2,equalizer=f=10000:width_type=o:w=1.5:g=3"),
-        5 => filters.push("equalizer=f=60:width_type=o:w=1.5:g=-3,equalizer=f=1500:width_type=o:w=1.5:g=4"),
-        _ => {}
+        1 => [6.0, 3.0, 0.0, 0.0, 0.0],    // Bass Boost
+        2 => [-1.0, 2.0, 5.0, 2.0, 0.0],   // Vocal
+        3 => [0.0, 0.0, 1.0, 4.0, 6.0],    // Treble
+        4 => [5.0, 1.0, -2.0, 2.0, 4.0],   // V-Shape
+        5 => [-3.0, 1.0, 4.0, 2.0, -1.0],  // Night
+        _ => [0.0; 5],                     // Flat
+    }
+}
+
+pub fn apply_eq_bands(player: &Mpv, bands: &[f32; 5], norm: bool) {
+    let mut filters: Vec<String> = Vec::new();
+    for (freq, gain) in EQ_BAND_FREQS.iter().zip(bands.iter()) {
+        if gain.abs() >= 0.1 {
+            filters.push(format!("equalizer=f={freq}:width_type=o:w=1.2:g={gain:.1}"));
+        }
     }
     if norm {
-        filters.push("dynaudnorm=f=150:g=15");
+        filters.push("dynaudnorm=f=150:g=15".to_string());
     }
     let val = filters.join(",");
     player.command(&["set", "af", &val]);
+}
+
+#[allow(dead_code)]
+pub fn apply_audio_filters(player: &Mpv, eq_idx: i32, norm: bool) {
+    let bands = eq_preset_bands(eq_idx);
+    apply_eq_bands(player, &bands, norm);
 }
 
 pub fn has_tool(name: &str) -> bool {

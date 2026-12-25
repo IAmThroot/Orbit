@@ -9,6 +9,20 @@ pub struct MediaEntry {
     pub path: String,
     pub name: String,
     pub size: u64,
+    #[serde(default)]
+    pub duration: f64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub vcodec: String,
+    #[serde(default)]
+    pub acodec: String,
+    #[serde(default)]
+    pub ext: String,
+    #[serde(default)]
+    pub probe: crate::probe::MediaProbe,
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -32,6 +46,7 @@ pub struct Bookmark {
     pub yaw: f32,
     pub pitch: f32,
     pub fov: f32,
+    pub note: String,
 }
 
 #[derive(Default)]
@@ -51,20 +66,61 @@ pub fn data_dir() -> PathBuf {
     use std::sync::OnceLock;
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(||
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+        #[cfg(target_os = "windows")]
+        let base = std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        #[cfg(not(target_os = "windows"))]
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| PathBuf::from(p).join(".local/share"))
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join("orbit");
-        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("orbit: failed to create data dir {}: {e}", dir.display());
+        }
         dir
-    }).clone()
+    })
+    .clone()
 }
 
-/// Atomic-ish write: write to a sibling temp file, then rename over
-/// the target so a crash mid-write can't leave a torn file.
-pub fn write_atomic(path: &Path, text: &str) {
-    let tmp = PathBuf::from(format!("{}.tmp{}", path.to_string_lossy(), std::process::id()));
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+/// Atomic-ish write: writes to a unique sibling temp file, then renames over
+/// the target so a crash mid-write can't leave a torn file. Cleans up the temp
+/// file on failure and returns any I/O error.
+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = PathBuf::from(format!(
+        "{}.tmp-{}-{}",
+        path.to_string_lossy(),
+        std::process::id(),
+        n
+    ));
+    let res = (|| -> std::io::Result<()> {
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+fn write_atomic_log(path: &Path, text: &str) {
+    if let Err(e) = write_atomic(path, text) {
+        eprintln!("orbit: failed to save {}: {e}", path.display());
     }
 }
 
@@ -117,10 +173,22 @@ fn collect_media_recursive(dir: &Path, out: &mut Vec<MediaEntry>, depth: u32, vi
             collect_media_recursive(&path, out, depth + 1, visited);
         } else if is_media(&path) {
             let size = entry.metadata().map_or(0, |m| m.len());
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_uppercase())
+                .unwrap_or_default();
             out.push(MediaEntry {
                 path: path.to_string_lossy().into_owned(),
                 name,
                 size,
+                duration: 0.0,
+                width: 0,
+                height: 0,
+                vcodec: String::new(),
+                acodec: String::new(),
+                ext,
+                probe: crate::probe::MediaProbe::default(),
             });
         }
     }
@@ -230,7 +298,7 @@ fn write(name: &str, rows: &[(String, f64)]) {
     for (p, t) in rows {
         text.push_str(&format!("{}\t{t}\n", escape_field(p)));
     }
-    write_atomic(&data_dir().join(name), &text);
+    write_atomic_log(&data_dir().join(name), &text);
 }
 
 pub fn short(path: &str) -> String {
@@ -258,6 +326,7 @@ fn read_marks() -> Vec<Bookmark> {
                     yaw: parts[3].parse().unwrap_or(0.0),
                     pitch: parts[4].parse().unwrap_or(0.0),
                     fov: parts[5].parse().unwrap_or(1.57),
+                    note: parts.get(6).map(|s| un(s)).unwrap_or_default(),
                 })
             } else if parts.len() == 2 {
                 Some(Bookmark {
@@ -267,6 +336,7 @@ fn read_marks() -> Vec<Bookmark> {
                     yaw: 0.0,
                     pitch: 0.0,
                     fov: 1.57,
+                    note: String::new(),
                 })
             } else {
                 None
@@ -278,9 +348,18 @@ fn read_marks() -> Vec<Bookmark> {
 fn write_marks(marks: &[Bookmark]) {
     let mut text = format!("{TSV_HEADER}\n");
     for m in marks {
-        text.push_str(&format!("{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\n", escape_field(&m.path), m.time, m.projection, m.yaw, m.pitch, m.fov));
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{}\n",
+            escape_field(&m.path),
+            m.time,
+            m.projection,
+            m.yaw,
+            m.pitch,
+            m.fov,
+            escape_field(&m.note),
+        ));
     }
-    write_atomic(&data_dir().join("bookmarks.tsv"), &text);
+    write_atomic_log(&data_dir().join("bookmarks.tsv"), &text);
 }
 
 impl Library {
@@ -355,14 +434,14 @@ impl Library {
             let d = self.history_durations.get(p).copied().unwrap_or(0.0);
             text.push_str(&format!("{}\t{t}\t{d}\n", escape_field(p)));
         }
-        write_atomic(&data_dir().join("history.tsv"), &text);
+        write_atomic_log(&data_dir().join("history.tsv"), &text);
     }
     fn save_marks(&self) {
         write_marks(&self.marks);
     }
     fn save_media_index(&self) {
         if let Ok(json) = serde_json::to_string(&self.media_index) {
-            write_atomic(&data_dir().join("library.json"), &json);
+            write_atomic_log(&data_dir().join("library.json"), &json);
         }
     }
     /// A folder becomes a playlist of its media files; anything else is added to the list.
@@ -408,6 +487,45 @@ impl Library {
         if changed {
             self.save_playlist();
         }
+    }
+    pub fn playlist_shuffle(&mut self) {
+        let len = self.playlist.len();
+        if len < 2 {
+            return;
+        }
+        let mut seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x9e37_79b9_7f4a_7c15, |d| d.as_nanos() as u64 ^ 0x517c_c1b7_2722_0a95);
+        for i in (1..len).rev() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let j = (seed as usize) % (i + 1);
+            self.playlist.swap(i, j);
+        }
+        if let Some(cur) = self.current.as_deref() {
+            if let Some(pos) = self.playlist.iter().position(|p| p == cur) {
+                self.index = pos;
+            }
+        }
+        self.save_playlist();
+    }
+    pub fn playlist_sort(&mut self) {
+        if self.playlist.len() < 2 {
+            return;
+        }
+        let keys: std::collections::HashMap<String, String> = self
+            .playlist
+            .iter()
+            .map(|p| (p.clone(), self.display_name(p).to_lowercase()))
+            .collect();
+        self.playlist.sort_by(|a, b| keys.get(a).cmp(&keys.get(b)));
+        if let Some(cur) = self.current.as_deref() {
+            if let Some(pos) = self.playlist.iter().position(|p| p == cur) {
+                self.index = pos;
+            }
+        }
+        self.save_playlist();
     }
     pub fn playlist_remove(&mut self, idx: usize) {
         if idx >= self.playlist.len() {
@@ -510,14 +628,14 @@ impl Library {
         for (p, (pr, l, o)) in &self.vr_prefs {
             text.push_str(&format!("{}\t{pr}\t{l}\t{o}\n", escape_field(p)));
         }
-        write_atomic(&data_dir().join("vr_prefs.tsv"), &text);
+        write_atomic_log(&data_dir().join("vr_prefs.tsv"), &text);
     }
     pub fn get_vr_pref(&self, path: &str) -> Option<(i32, i32, i32)> {
         self.vr_prefs.get(path).copied()
     }
     pub fn bookmark(&mut self, position: f64, projection: i32, yaw: f32, pitch: f32, fov: f32) {
         if let Some(path) = self.current.clone() {
-            self.marks.push(Bookmark { path, time: position, projection, yaw, pitch, fov });
+            self.marks.push(Bookmark { path, time: position, projection, yaw, pitch, fov, note: String::new() });
             self.save_marks();
         }
     }
@@ -544,12 +662,52 @@ impl Library {
         // via scan_folders + apply_rescan), to keep the UI responsive.
         self.save_media_index();
     }
-    /// Applies items collected (possibly on a background thread) by `scan_folders`.
+    /// Removes a folder and its items from the library index.
+    pub fn remove_library_folder(&mut self, dir: &str) {
+        self.media_index.folders.retain(|f| f != dir);
+        self.media_index.items.retain(|i| !i.path.starts_with(dir));
+        self.save_media_index();
+    }
+    /// Applies items collected (possibly on a background thread) by `scan_folders`,
+    /// preserving any previously cached media metadata for unchanged paths.
     pub fn apply_rescan(&mut self, mut items: Vec<MediaEntry>) {
+        let old: std::collections::HashMap<String, crate::probe::MediaProbe> = self
+            .media_index
+            .items
+            .iter()
+            .filter(|i| i.probe.probed)
+            .map(|i| (i.path.clone(), i.probe.clone()))
+            .collect();
+        for it in &mut items {
+            if !it.probe.probed {
+                if let Some(prev) = old.get(&it.path) {
+                    if prev.size == it.size {
+                        it.probe = prev.clone();
+                        it.duration = prev.duration;
+                        it.width = prev.width;
+                        it.height = prev.height;
+                        it.vcodec = prev.vcodec.clone();
+                        it.acodec = prev.acodec.clone();
+                    }
+                }
+            }
+        }
         items.sort_by_cached_key(|i| i.name.to_lowercase());
         items.dedup_by(|a, b| a.path == b.path);
         self.media_index.items = items;
         self.save_media_index();
+    }
+    #[allow(dead_code)]
+    pub fn update_entry_probe(&mut self, path: &str, p: crate::probe::MediaProbe) {
+        if let Some(it) = self.media_index.items.iter_mut().find(|i| i.path == path) {
+            it.duration = p.duration;
+            it.width = p.width;
+            it.height = p.height;
+            it.vcodec = p.vcodec.clone();
+            it.acodec = p.acodec.clone();
+            it.probe = p;
+            self.save_media_index();
+        }
     }
 }
 

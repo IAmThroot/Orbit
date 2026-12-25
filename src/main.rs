@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cast;
+mod diag;
 mod extras;
 mod gamepad;
 mod hw_detect;
@@ -9,6 +10,7 @@ mod instance;
 mod media;
 mod library;
 mod mpv;
+mod probe;
 mod record;
 mod thumbs;
 mod video;
@@ -50,17 +52,31 @@ fn detect(path: &str) -> (i32, i32) {
         .map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     let tags: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).collect();
     let has = |list: &[&str]| tags.iter().any(|t| list.contains(t));
+    let has_sub = |list: &[&str]| list.iter().any(|k| name.contains(k));
     let projection = if has(&["eac"]) { 6 }
-        else if has(&["fisheye"]) { 3 }
+        else if has(&["fisheye"]) || has_sub(&["fisheye"]) { 3 }
         else if has(&["cubemap", "c3x2", "cm", "cube"]) { 4 }
         else if has(&["cyl", "cylindrical", "cylinder"]) { 5 }
-        else if has(&["180", "vr180"]) { 2 }
-        else if has(&["360", "vr360"]) { 1 }
+        else if has(&["180", "vr180", "180x180", "180sbs", "sbs180", "180tb", "tb180", "180lr", "lr180"])
+            || has_sub(&["vr180", "180x180", "180_sbs", "180-sbs", "180sbs", "sbs180", "180tb", "tb180"]) { 2 }
+        else if has(&["360", "vr360", "360x180", "360sbs", "sbs360", "360tb", "tb360"])
+            || has_sub(&["vr360", "360x180", "360sbs", "sbs360", "360tb", "tb360", "equirect"]) { 1 }
         else { 0 };
-    let layout = if has(&["tb", "ou", "tab"]) { 2 }
-        else if has(&["sbs", "lr", "hsbs"]) || projection == 2 { 1 }
+    let layout = if has(&["tb", "ou", "tab", "180tb", "tb180", "360tb", "tb360"])
+            || has_sub(&["_tb", "-tb", "overunder", "topbottom", "top_bottom"]) { 2 }
+        else if has(&["sbs", "lr", "hsbs", "180sbs", "sbs180", "360sbs", "sbs360", "180lr", "lr180"])
+            || has_sub(&["sbs", "hsbs", "sidebyside", "side_by_side"])
+            || projection == 2 { 1 }
         else { 0 };
     (projection, layout)
+}
+
+fn is_4k_name(path: &str) -> bool {
+    let name = std::path::Path::new(path).file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    ["4k", "2160", "3840", "4096", "4320", "5k", "6k", "8k", "uhd"]
+        .iter()
+        .any(|k| name.contains(k))
 }
 
 fn proj_name(p: i32) -> &'static str {
@@ -207,6 +223,8 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
     let mut rows: Vec<slint::SharedString> = Vec::new();
     let mut subs: Vec<slint::SharedString> = Vec::new();
     let mut badges: Vec<slint::SharedString> = Vec::new();
+    let mut res_badges: Vec<slint::SharedString> = Vec::new();
+    let mut codec_badges: Vec<slint::SharedString> = Vec::new();
     let mut is_dir: Vec<bool> = Vec::new();
     let mut progress: Vec<f32> = Vec::new();
     let mut thumb_imgs: Vec<slint::Image> = Vec::new();
@@ -214,6 +232,12 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
 
     match app.get_panel() {
         1 => {
+            let next_up = if !lib.playlist.is_empty() && lib.index + 1 < lib.playlist.len() {
+                format!("Next up: {}", lib.display_name(&lib.playlist[lib.index + 1]))
+            } else {
+                String::new()
+            };
+            app.set_next_up_text(next_up.into());
             for (idx, p) in lib.playlist.iter().enumerate() {
                 let name = lib.display_name(p);
                 if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, p, &filter) {
@@ -232,12 +256,18 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
         2 => {
             for (idx, (p, t)) in lib.history.iter().enumerate() {
                 let name = short(p);
-                let sub = format!("Resume at {}", clock(*t));
+                let dur = lib.history_durations.get(p).copied().unwrap_or(0.0);
+                let pct = if dur > 0.0 { (*t / dur).clamp(0.0, 1.0) as f32 } else { -1.0 };
+                let sub = if pct >= 0.95 {
+                    format!("Completed · {}", clock(*t))
+                } else if pct >= 0.02 {
+                    format!("Continue watching · {}", clock(*t))
+                } else {
+                    format!("Resume at {}", clock(*t))
+                };
                 if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, &sub, &filter) {
                     rows.push(name.into());
                     subs.push(sub.into());
-                    let dur = lib.history_durations.get(p).copied().unwrap_or(0.0);
-                    let pct = if dur > 0.0 { (*t / dur).clamp(0.0, 1.0) as f32 } else { -1.0 };
                     badges.push(badge_cached(&mut ps.badge_cache, p).into());
                     is_dir.push(false);
                     progress.push(pct);
@@ -251,11 +281,14 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
             for (idx, m) in lib.marks.iter().enumerate() {
                 let name = short(&m.path);
                 let yaw_deg = m.yaw.to_degrees().round() as i32;
-                let sub = if m.projection != 0 {
+                let mut sub = if m.projection != 0 {
                     format!("{} · {} · Yaw {yaw_deg}°", clock(m.time), proj_name(m.projection))
                 } else {
                     format!("Timestamp {}", clock(m.time))
                 };
+                if !m.note.is_empty() {
+                    sub.push_str(&format!(" — {}", m.note));
+                }
                 if matches_cached(&mut ps.text_lower_cache, &name, &filter) || matches_cached(&mut ps.text_lower_cache, &sub, &filter) {
                     rows.push(name.into());
                     subs.push(sub.into());
@@ -297,17 +330,94 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
                     ps.filtered_map.push(idx);
                 }
             } else {
+                let mode = app.get_lib_filter_mode();
+                let mut shown = 0usize;
                 for (idx, entry) in lib.media_index.items.iter().enumerate() {
-                    if matches_cached(&mut ps.text_lower_cache, &entry.name, &filter) || matches_cached(&mut ps.text_lower_cache, &entry.path, &filter) {
-                        rows.push(entry.name.as_str().into());
-                        subs.push("".into());
-                        badges.push(badge_cached(&mut ps.badge_cache, &entry.path).into());
-                        is_dir.push(false);
-                        progress.push(-1.0);
-                        if thumb_budget > 0 { thumb_budget -= 1; push_thumb_cached(&mut ps.thumb_cache, &mut ps.thumb_order, &entry.path, None, &mut thumb_imgs, &mut has_thumb); } else { thumb_imgs.push(slint::Image::default()); has_thumb.push(false); }
-                        ps.filtered_map.push(idx);
+                    if !(matches_cached(&mut ps.text_lower_cache, &entry.name, &filter) || matches_cached(&mut ps.text_lower_cache, &entry.path, &filter)) {
+                        continue;
                     }
+                    let (fp, fl) = detect(&entry.path);
+                    let meta_p = if entry.probe.probed && entry.probe.proj_source == probe::DetectSource::Metadata { entry.probe.projection } else { 0 };
+                    let vis_p = if entry.probe.probed && entry.probe.proj_source == probe::DetectSource::Visual { entry.probe.projection } else { 0 };
+                    let meta_l = if entry.probe.probed && entry.probe.stereo_source == probe::DetectSource::Metadata { entry.probe.stereo } else { 0 };
+                    let vis_l = if entry.probe.probed && entry.probe.stereo_source == probe::DetectSource::Visual { entry.probe.stereo } else { 0 };
+                    // With last_vr_saved_path preventing cross-file poisoning,
+                    // vr_prefs cleanly reflects genuine manual user overrides.
+                    let saved_vr = lib.get_vr_pref(&entry.path);
+                    let manual = saved_vr.map(|(sp, sl, _)| (sp, sl));
+                    let (mut rp, _rps, rl, _rls) = probe::resolve_vr(manual, meta_p, meta_l, vis_l, fp, fl);
+                    if rp == 0 && vis_p != 0 && manual.is_none() {
+                        rp = vis_p;
+                    }
+                    let badge = if rp != 0 || rl != 0 { vr_pill_label(rp, rl) } else { String::new() };
+                    let is_vr = rp != 0 || rl != 0;
+                    let res_b = if entry.probe.probed {
+                        entry.probe.resolution_badge()
+                    } else if is_4k_name(&entry.path) {
+                        "4K".to_string()
+                    } else {
+                        String::new()
+                    };
+                    let codec_b = if entry.probe.probed {
+                        entry.probe.codec_badge()
+                    } else {
+                        String::new()
+                    };
+                    let hist_pos = lib.history.iter().find(|(hp, _)| hp == &entry.path).map(|(_, t)| *t);
+                    let dur = if entry.duration > 0.0 {
+                        entry.duration
+                    } else {
+                        lib.history_durations.get(&entry.path).copied().unwrap_or(0.0)
+                    };
+                    let pct = match hist_pos {
+                        Some(t) if dur > 0.0 => (t / dur).clamp(0.0, 1.0) as f32,
+                        _ => -1.0,
+                    };
+                    let is_4k = entry.probe.is_4k_plus() || entry.width >= 3800 || is_4k_name(&entry.path);
+                    let pass = match mode {
+                        1 => !is_vr, // 2D
+                        2 => is_vr, // VR
+                        3 => rp == 2 || badge.contains("180"),
+                        4 => rp == 1 || badge.contains("360"),
+                        5 => pct < 0.95, // Unwatched / in progress
+                        6 => pct >= 0.95, // Watched
+                        7 => is_4k, // 4K+
+                        _ => true,
+                    };
+                    if !pass {
+                        continue;
+                    }
+                    let mut meta_parts: Vec<String> = Vec::new();
+                    if !entry.probe.format_name.is_empty() {
+                        meta_parts.push(entry.probe.format_name.clone());
+                    } else if !entry.ext.is_empty() {
+                        meta_parts.push(entry.ext.clone());
+                    }
+                    if entry.duration > 0.0 {
+                        meta_parts.push(clock(entry.duration));
+                    } else if entry.size > 0 {
+                        meta_parts.push(format!("{:.1} MB", entry.size as f64 / (1024.0 * 1024.0)));
+                    }
+                    rows.push(entry.name.as_str().into());
+                    subs.push(meta_parts.join(" · ").into());
+                    badges.push(badge.into());
+                    res_badges.push(res_b.into());
+                    codec_badges.push(codec_b.into());
+                    is_dir.push(false);
+                    progress.push(pct);
+                    if thumb_budget > 0 { thumb_budget -= 1; push_thumb_cached(&mut ps.thumb_cache, &mut ps.thumb_order, &entry.path, None, &mut thumb_imgs, &mut has_thumb); } else { thumb_imgs.push(slint::Image::default()); has_thumb.push(false); }
+                    ps.filtered_map.push(idx);
+                    shown += 1;
                 }
+                let fcount = lib.media_index.folders.len();
+                let folder_models: Vec<slint::SharedString> = lib
+                    .media_index
+                    .folders
+                    .iter()
+                    .map(|f| f.as_str().into())
+                    .collect();
+                app.set_lib_folders(slint::ModelRc::new(slint::VecModel::from(folder_models)));
+                app.set_lib_status_text(format!("{shown} / {} items · {fcount} folder(s)", lib.media_index.items.len()).into());
             }
         }
         4 | 5 => return,
@@ -317,6 +427,8 @@ fn refresh(app: &App, lib: &Library, ps: &mut PanelState) {
     app.set_items(slint::ModelRc::new(slint::VecModel::from(rows)));
     app.set_item_subtitles(slint::ModelRc::new(slint::VecModel::from(subs)));
     app.set_item_badges(slint::ModelRc::new(slint::VecModel::from(badges)));
+    app.set_item_res_badges(slint::ModelRc::new(slint::VecModel::from(res_badges)));
+    app.set_item_codec_badges(slint::ModelRc::new(slint::VecModel::from(codec_badges)));
     app.set_item_is_dir(slint::ModelRc::new(slint::VecModel::from(is_dir)));
     app.set_item_progress(slint::ModelRc::new(slint::VecModel::from(progress)));
     app.set_item_thumbs(slint::ModelRc::new(slint::VecModel::from(thumb_imgs)));
@@ -409,6 +521,11 @@ fn sync_settings(app: &App, sw: &SettingsWindow, aw: &AudioWindow, player: &mpv:
 
     aw.set_eq_preset_opts(to_model(extras::EQ_PRESET_OPTS));
     aw.set_eq_preset_idx(prefs.eq_preset_idx);
+    aw.set_eq_b0(prefs.eq_bands[0]);
+    aw.set_eq_b1(prefs.eq_bands[1]);
+    aw.set_eq_b2(prefs.eq_bands[2]);
+    aw.set_eq_b3(prefs.eq_bands[3]);
+    aw.set_eq_b4(prefs.eq_bands[4]);
     aw.set_loudness_norm(prefs.loudness_norm);
     aw.set_primary_audio_delay_ms(prefs.primary_audio_delay_ms);
 
@@ -437,6 +554,8 @@ fn sync_settings(app: &App, sw: &SettingsWindow, aw: &AudioWindow, player: &mpv:
     sw.set_upscaler_idx(prefs.upscaler_idx);
     sw.set_capture_dir_text(prefs.capture_dir.as_str().into());
     app.set_show_welcome(prefs.show_welcome);
+    app.set_keep_history(prefs.keep_history);
+    app.set_visual_stereo_detect(prefs.visual_stereo_detect);
     sw.set_clear_history_on_exit(prefs.clear_history_on_exit);
     sw.set_show_welcome(prefs.show_welcome);
     sw.set_second_dev_opts(second_model);
@@ -603,7 +722,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App::new()?;
     let settings_win = SettingsWindow::new()?;
     let audio_win = AudioWindow::new()?;
-    let player = Rc::new(RefCell::new(mpv::Mpv::new()));
+    let Some(mpv_instance) = mpv::Mpv::try_new() else {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Orbit — libmpv error")
+            .set_description("Could not initialize libmpv. Please ensure libmpv is installed and compatible with this build of Orbit.")
+            .show();
+        return Err("libmpv initialization failed".into());
+    };
+    let player = Rc::new(RefCell::new(mpv_instance));
     let second: Shared<extras::Second> = Default::default();
     let prefs: Shared<extras::Prefs> = Default::default();
     let settings_saver = Rc::new(extras::SettingsSaver::new());
@@ -612,9 +739,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // renderer/hwdec profile so stale settings never trap Orbit in a crash loop.
     let hw_profile = hw_detect::detect_cached();
     hw_profile.apply(&player.borrow(), &mut prefs.borrow_mut());
-    eprintln!("hw_detect: {}", hw_profile.summary);
+    diag::seed_system_info(&hw_profile.summary, extras::has_tool("ffmpeg"), extras::has_tool("ffprobe"));
     settings_saver.request();
-    extras::apply_audio_filters(&player.borrow(), prefs.borrow().eq_preset_idx, prefs.borrow().loudness_norm);
+    extras::apply_eq_bands(&player.borrow(), &prefs.borrow().eq_bands, prefs.borrow().loudness_norm);
     app.invoke_apply_theme(prefs.borrow().theme);
     sync_settings(&app, &settings_win, &audio_win, &player.borrow(), &second.borrow(), &prefs.borrow());
 
@@ -688,15 +815,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Every way of opening media goes through here. `at` overrides the resume point.
     let open: Rc<dyn Fn(String, Option<f64>)> = {
-        let (weak, player, camera, lib, ps, prefs, pgen, pexpect, ptx) = (
+        let (weak, player, camera, lib, ps, prefs, pgen, pexpect, ptx, tst_hud) = (
             app.as_weak(), player.clone(), camera.clone(), lib.clone(), panel_state.clone(), prefs.clone(),
-            probe_gen.clone(), probe_expect.clone(), probe_tx.clone(),
+            probe_gen.clone(), probe_expect.clone(), probe_tx.clone(), toast_osd.clone(),
         );
         Rc::new(move |path, at| {
             let Some(app) = weak.upgrade() else { return };
             let player = player.borrow();
             let mut lib = lib.borrow_mut();
-            lib.remember_with_duration(player.number("time-pos"), player.number("duration"));
+            if prefs.borrow().keep_history {
+                lib.remember_with_duration(player.number("time-pos"), player.number("duration"));
+            }
             let Some(path) = lib.choose(&path) else { return };
             let start = at.unwrap_or_else(|| lib.resume(&path));
             let (mut projection, mut layout) = detect(&path);
@@ -720,6 +849,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.set_projection(projection);
             app.set_layout(layout);
             app.set_output(output);
+            if projection != 0 || layout != 0 {
+                let src = if vr_pref.is_some() {
+                    "Saved"
+                } else if default_proj > 0 {
+                    "Default"
+                } else {
+                    "Filename"
+                };
+                *tst_hud.borrow_mut() = Some((
+                    format!("Detected: {} · {src}", vr_pill_label(projection, layout)),
+                    Instant::now(),
+                ));
+            }
             {
                 let mut g = pgen.borrow_mut();
                 *g += 1;
@@ -910,6 +1052,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (l, ps, weak) = (lib.clone(), panel_state.clone(), app.as_weak());
     app.on_row_action(move |i, act| {
         let Some(app) = weak.upgrade() else { return };
+        if act == "lib-remove-folder" {
+            let mut lib = l.borrow_mut();
+            if let Some(dir) = lib.media_index.folders.get(i as usize).cloned() {
+                lib.remove_library_folder(&dir);
+                refresh(&app, &lib, &mut ps.borrow_mut());
+            }
+            return;
+        }
         let real = ps.borrow().filtered_map.get(i as usize).copied();
         let Some(real) = real else { return };
         let mut lib = l.borrow_mut();
@@ -955,6 +1105,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+            (1, "shuffle") => l.borrow_mut().playlist_shuffle(),
+            (1, "sort") => l.borrow_mut().playlist_sort(),
             (1, "clear") => l.borrow_mut().playlist_clear(),
             (1, "import-m3u") => {
                 if let Some(file) = rfd::FileDialog::new().add_filter("Playlists", &["m3u", "m3u8"]).pick_file() {
@@ -972,13 +1124,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             (2, "clear") => { l.borrow_mut().history_clear(); sync_recent(&app, &l.borrow()); }
-            (3, "add-bookmark") => {
+            (_, "add-bookmark") => {
                 let c = cam.borrow();
                 l.borrow_mut().bookmark(p.borrow().number("time-pos"), app.get_projection(), c.yaw, c.pitch, c.fov);
             }
             (3, "clear") => l.borrow_mut().bookmark_clear(),
             (6, "lib-tab-files") => { app.set_library_tab(0); }
             (6, "lib-tab-index") => { app.set_library_tab(1); }
+            (6, "lib-filter") => {}
             (6, "dir-up") => {
                 let mut ps_b = ps.borrow_mut();
                 if let Some(parent) = ps_b.browser_dir.parent().map(PathBuf::from) {
@@ -999,8 +1152,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let folders = l.borrow().media_index.folders.clone();
                     if !libscan_flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         let tx = libscan_tx_c.clone();
+                        let vis = app.get_visual_stereo_detect();
+                        let existing: std::collections::HashMap<String, probe::MediaProbe> = l
+                            .borrow()
+                            .media_index
+                            .items
+                            .iter()
+                            .filter(|i| i.probe.probed)
+                            .map(|i| (i.path.clone(), i.probe.clone()))
+                            .collect();
                         std::thread::spawn(move || {
-                            let items = library::scan_folders(&folders);
+                            let mut items = library::scan_folders(&folders);
+                            for it in &mut items {
+                                if let Some(prev) = existing.get(&it.path) {
+                                    if prev.size == it.size && prev.probe_version == probe::PROBE_VERSION && (!vis || prev.stereo != 0) {
+                                        it.probe = prev.clone();
+                                        it.duration = prev.duration;
+                                        it.width = prev.width;
+                                        it.height = prev.height;
+                                        it.vcodec = prev.vcodec.clone();
+                                        it.acodec = prev.acodec.clone();
+                                        continue;
+                                    }
+                                }
+                                if let Some(prb) = probe::probe_file(&it.path, vis) {
+                                    it.duration = prb.duration;
+                                    it.width = prb.width;
+                                    it.height = prb.height;
+                                    it.vcodec = prb.vcodec.clone();
+                                    it.acodec = prb.acodec.clone();
+                                    it.probe = prb;
+                                }
+                            }
                             let _ = tx.send((1, items));
                         });
                     }
@@ -1010,8 +1193,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let folders = l.borrow().media_index.folders.clone();
                 if !libscan_flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     let tx = libscan_tx_c.clone();
+                    let vis = app.get_visual_stereo_detect();
+                    let existing: std::collections::HashMap<String, probe::MediaProbe> = l
+                        .borrow()
+                        .media_index
+                        .items
+                        .iter()
+                        .filter(|i| i.probe.probed)
+                        .map(|i| (i.path.clone(), i.probe.clone()))
+                        .collect();
                     std::thread::spawn(move || {
-                        let items = library::scan_folders(&folders);
+                        let mut items = library::scan_folders(&folders);
+                        for it in &mut items {
+                            if let Some(prev) = existing.get(&it.path) {
+                                if prev.size == it.size && prev.probe_version == probe::PROBE_VERSION && (!vis || prev.stereo != 0) {
+                                    it.probe = prev.clone();
+                                    it.duration = prev.duration;
+                                    it.width = prev.width;
+                                    it.height = prev.height;
+                                    it.vcodec = prev.vcodec.clone();
+                                    it.acodec = prev.acodec.clone();
+                                    continue;
+                                }
+                            }
+                            if let Some(prb) = probe::probe_file(&it.path, vis) {
+                                it.duration = prb.duration;
+                                it.width = prb.width;
+                                it.height = prb.height;
+                                it.vcodec = prb.vcodec.clone();
+                                it.acodec = prb.acodec.clone();
+                                it.probe = prb;
+                            }
+                        }
                         let _ = tx.send((1, items));
                     });
                 }
@@ -1153,6 +1366,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak_app = app.as_weak();
     audio_win.on_setting_changed(move |key, idx| {
         if let Some(app) = weak_app.upgrade() { app.invoke_setting_changed(key, idx); }
+    });
+    let (pr_eq, p_eq, vs_eq, saver_eq) = (prefs.clone(), player.clone(), vsr_state.clone(), settings_saver.clone());
+    audio_win.on_eq_band_changed(move |idx, val| {
+        let mut pb = pr_eq.borrow_mut();
+        if let Some(slot) = pb.eq_bands.get_mut(idx as usize) {
+            *slot = val.clamp(-12.0, 12.0);
+        }
+        let vs_b = vs_eq.borrow();
+        let gl_p = p_eq.borrow();
+        let target = vs_b.player().unwrap_or(&gl_p);
+        extras::apply_eq_bands(target, &pb.eq_bands, pb.loudness_norm);
+        saver_eq.request();
+    });
+    let (pr_eq, p_eq, vs_eq, saver_eq, aw_weak_eq) = (prefs.clone(), player.clone(), vsr_state.clone(), settings_saver.clone(), audio_win.as_weak());
+    audio_win.on_eq_reset(move || {
+        let mut pb = pr_eq.borrow_mut();
+        pb.eq_preset_idx = 0;
+        pb.eq_bands = [0.0; 5];
+        pb.primary_audio_delay_ms = 0;
+        let vs_b = vs_eq.borrow();
+        let gl_p = p_eq.borrow();
+        let target = vs_b.player().unwrap_or(&gl_p);
+        extras::apply_eq_bands(target, &pb.eq_bands, pb.loudness_norm);
+        target.command(&["set", "audio-delay", "0"]);
+        if let Some(aw) = aw_weak_eq.upgrade() {
+            aw.set_eq_preset_idx(0);
+            aw.set_eq_b0(0.0);
+            aw.set_eq_b1(0.0);
+            aw.set_eq_b2(0.0);
+            aw.set_eq_b3(0.0);
+            aw.set_eq_b4(0.0);
+            aw.set_primary_audio_delay_ms(0);
+        }
+        saver_eq.request();
+    });
+    let (p_dg, vs_dg, pr_dg, sw_weak_dg, app_weak_dg) = (player.clone(), vsr_state.clone(), prefs.clone(), settings_win.as_weak(), app.as_weak());
+    settings_win.on_refresh_diagnostics(move || {
+        let Some(sw) = sw_weak_dg.upgrade() else { return };
+        let vs_b = vs_dg.borrow();
+        let gl_p = p_dg.borrow();
+        let active = vs_b.player().unwrap_or(&gl_p);
+        let r_name = extras::RENDERER_OPTS.get(pr_dg.borrow().renderer_idx.max(0) as usize).copied().unwrap_or("OpenGL");
+        let vr_label = app_weak_dg.upgrade().map(|a| vr_pill_label(a.get_projection(), a.get_layout())).unwrap_or_default();
+        let diag_txt = format!(
+            "Renderer: {r_name}\nHwdec: {} (req: {})\nVideo: {} {}x{} {:.2} fps\nDropped frames: {}\nBuffer cache: {:.1} s\nBitrate: {:.0} kbps\nAudio: {} {} ch {} Hz\nVR mode: {vr_label}\nhw_detect: {}",
+            active.text("hwdec-current"),
+            active.text("hwdec"),
+            active.text("video-codec"),
+            active.number("width") as i32,
+            active.number("height") as i32,
+            active.number("estimated-vf-fps"),
+            active.number("frame-drop-count") as i32,
+            active.number("demuxer-cache-duration"),
+            active.number("video-bitrate") / 1000.0,
+            active.text("audio-codec-name"),
+            active.number("audio-params/channel-count") as i32,
+            active.number("audio-params/samplerate") as i32,
+            hw_detect::detect_cached().summary,
+        );
+        sw.set_diagnostics_text(diag_txt.into());
+        sw.set_console_log_text(diag::snapshot().into());
     });
     let aw_weak = audio_win.as_weak();
     audio_win.on_close_requested(move || {
@@ -1350,6 +1624,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 sync_recent(&app, &l.borrow());
                 refresh(&app, &l.borrow(), &mut ps.borrow_mut());
             }
+            "lib-add-folder" => {
+                app.set_panel(6);
+                app.set_library_tab(1);
+                app.invoke_panel_action("lib-add-folder".into());
+            }
+            "lib-rescan" => {
+                app.set_panel(6);
+                app.set_library_tab(1);
+                app.invoke_panel_action("lib-rescan".into());
+            }
             "toggle-pip" => {
                 let on = !app.get_pip_mode();
                 app.set_pip_mode(on);
@@ -1412,7 +1696,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let gl_p = p.borrow();
                 let active = vs_b.player().unwrap_or(&gl_p);
                 active.command(&["set", "video-aspect-override", "no"]);
-                active.command(&["set", "video-aspect-mode", "container"]);
+                active.command(&["set", "video-aspect-method", "container"]);
                 active.command(&["set", "keepaspect", "yes"]);
                 active.command(&["set", "vf", ""]);
                 active.command(&["set", "video-rotate", "0"]);
@@ -1520,6 +1804,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 if let Some(ext) = other.strip_prefix("extend ") {
+                    if ext != "none" && app.get_projection() != 0 {
+                        *tst_hud_act.borrow_mut() = Some(("Extend/Crop disabled in VR mode (keeps GPU speed)".to_string(), Instant::now()));
+                        return;
+                    }
                     let vs_b = vs.borrow();
                     let gl_p = p.borrow();
                     let active = vs_b.player().unwrap_or(&gl_p);
@@ -1527,11 +1815,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         active.command(&["set", "hwdec", "auto-copy"]);
                     }
                     let vf = match ext {
-                        "4:3" => "pad=w='max(iw\\,ih*4/3)':h='max(ih\\,iw*3/4)':x=(ow-iw)/2:y=(oh-ih)/2",
-                        "16:9" => "pad=w='max(iw\\,ih*16/9)':h='max(ih\\,iw*9/16)':x=(ow-iw)/2:y=(oh-ih)/2",
-                        "16:10" => "pad=w='max(iw\\,ih*16/10)':h='max(ih\\,iw*10/16)':x=(ow-iw)/2:y=(oh-ih)/2",
-                        "1.85:1" => "pad=w='max(iw\\,ih*1.85)':h='max(ih\\,iw/1.85)':x=(ow-iw)/2:y=(oh-ih)/2",
-                        "2.35:1" => "pad=w='max(iw\\,ih*2.35)':h='max(ih\\,iw/2.35)':x=(ow-iw)/2:y=(oh-ih)/2",
+                        "4:3" => "lavfi=[pad=w='max(iw,ih*4/3)':h='max(ih,iw*3/4)':x=(ow-iw)/2:y=(oh-ih)/2]",
+                        "16:9" => "lavfi=[pad=w='max(iw,ih*16/9)':h='max(ih,iw*9/16)':x=(ow-iw)/2:y=(oh-ih)/2]",
+                        "16:10" => "lavfi=[pad=w='max(iw,ih*16/10)':h='max(ih,iw*10/16)':x=(ow-iw)/2:y=(oh-ih)/2]",
+                        "1.85:1" => "lavfi=[pad=w='max(iw,ih*1.85)':h='max(ih,iw/1.85)':x=(ow-iw)/2:y=(oh-ih)/2]",
+                        "2.35:1" => "lavfi=[pad=w='max(iw,ih*2.35)':h='max(ih,iw/2.35)':x=(ow-iw)/2:y=(oh-ih)/2]",
                         _ => "",
                     };
                     active.command(&["set", "vf", vf]);
@@ -1540,6 +1828,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 if let Some(delta_s) = other.strip_prefix("extend-px ") {
+                    if app.get_projection() != 0 {
+                        *tst_hud_act.borrow_mut() = Some(("Extend/Crop disabled in VR mode (keeps GPU speed)".to_string(), Instant::now()));
+                        return;
+                    }
                     let delta: i32 = delta_s.parse().unwrap_or(0);
                     let mut px = pad_px.borrow_mut();
                     *px = (*px + delta).clamp(-400, 400);
@@ -1555,7 +1847,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else if *px < 0 {
                         let c = -*px;
                         let c2 = c * 2;
-                        format!("crop=max(iw-{c2}\\,16):max(ih-{c2}\\,16):{c}:{c}")
+                        format!("lavfi=[crop='max(iw-{c2},16)':'max(ih-{c2},16)':{c}:{c}]")
                     } else {
                         String::new()
                     };
@@ -1568,7 +1860,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let active = vs_b.player().unwrap_or(&gl_p);
                     if a == "-1" {
                         active.command(&["set", "video-aspect-override", "no"]);
-                        active.command(&["set", "video-aspect-mode", "container"]);
+                        active.command(&["set", "video-aspect-method", "container"]);
                     } else {
                         active.command(&["set", "video-aspect-override", a]);
                     }
@@ -1576,6 +1868,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 if let Some(c) = other.strip_prefix("crop ") {
+                    if c != "none" && app.get_projection() != 0 {
+                        *tst_hud_act.borrow_mut() = Some(("Extend/Crop disabled in VR mode (keeps GPU speed)".to_string(), Instant::now()));
+                        return;
+                    }
                     let vs_b = vs.borrow();
                     let gl_p = p.borrow();
                     let active = vs_b.player().unwrap_or(&gl_p);
@@ -1583,12 +1879,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         active.command(&["set", "hwdec", "auto-copy"]);
                     }
                     let vf = match c {
-                        "4:3" => "crop=w='min(iw\\,ih*4/3)':h='min(ih\\,iw*3/4)'",
-                        "16:9" => "crop=w='min(iw\\,ih*16/9)':h='min(ih\\,iw*9/16)'",
-                        "16:10" => "crop=w='min(iw\\,ih*16/10)':h='min(ih\\,iw*10/16)'",
-                        "1.85:1" => "crop=w='min(iw\\,ih*1.85)':h='min(ih\\,iw/1.85)'",
-                        "2.35:1" => "crop=w='min(iw\\,ih*2.35)':h='min(ih\\,iw/2.35)'",
-                        "1:1" => "crop=w='min(iw\\,ih)':h='min(iw\\,ih)'",
+                        "4:3" => "lavfi=[crop=w='min(iw,ih*4/3)':h='min(ih,iw*3/4)']",
+                        "16:9" => "lavfi=[crop=w='min(iw,ih*16/9)':h='min(ih,iw*9/16)']",
+                        "16:10" => "lavfi=[crop=w='min(iw,ih*16/10)':h='min(ih,iw*10/16)']",
+                        "1.85:1" => "lavfi=[crop=w='min(iw,ih*1.85)':h='min(ih,iw/1.85)']",
+                        "2.35:1" => "lavfi=[crop=w='min(iw,ih*2.35)':h='min(ih,iw/2.35)']",
+                        "1:1" => "lavfi=[crop=w='min(iw,ih)':h='min(ih,ih)']",
                         _ => "",
                     };
                     active.command(&["set", "vf", vf]);
@@ -1707,12 +2003,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let y_sign = if prefs.invert_y { -1.0 } else { 1.0 };
         c.pitch = (c.pitch + dy * speed * y_sign).clamp(-1.5, 1.5);
     });
-    let c = camera.clone();
+    let (c, weak) = (camera.clone(), app.as_weak());
     app.on_zoom(move |d| {
         let mut c = c.borrow_mut();
         c.fov = (c.fov - d * 0.002).clamp(0.5, 2.3);
+        if let Some(app) = weak.upgrade() {
+            app.set_cam_fov_text(format!("{}°", c.fov.to_degrees().round() as i32).into());
+        }
     });
-    let (c, pr) = (camera.clone(), prefs.clone());
+    let (c, pr, weak) = (camera.clone(), prefs.clone(), app.as_weak());
     app.on_recenter(move || {
         let prefs = pr.borrow();
         let mut cam = c.borrow_mut();
@@ -1723,6 +2022,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cam.fisheye_fov = prefs.fisheye_fov_rad();
         cam.ipd = prefs.vr_ipd;
         cam.swap_eyes = prefs.swap_eyes;
+        if let Some(app) = weak.upgrade() {
+            app.set_cam_fov_text(format!("{}°", cam.fov.to_degrees().round() as i32).into());
+        }
     });
 
     let (p, weak) = (player.clone(), app.as_weak());
@@ -1755,24 +2057,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = app.as_weak();
-    app.on_pip_resize(move |dx, dy| {
-        let Some(app) = weak.upgrade() else { return };
-        let scale = app.window().scale_factor().max(0.5);
-        let cur = app.window().size();
-        let w = (cur.width as f32 / scale + dx).max(240.0);
-        let h = (cur.height as f32 / scale + dy).max(135.0);
-        app.window().set_size(slint::LogicalSize::new(w, h));
+    app.on_pip_resize(move |_dx, _dy| {
+        let weak = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            use slint::winit_030::{winit::window::ResizeDirection, WinitWindowAccessor};
+            if let Some(app) = weak.upgrade() {
+                // Release Slint's internal TouchArea grab before handing the
+                // pointer grab to the compositor (Wayland/KWin never sends
+                // PointerUp back to Slint after drag_resize_window).
+                let _ = app.window().dispatch_event_with_result(WindowEvent::PointerReleased {
+                    position: slint::LogicalPosition::new(0.0, 0.0),
+                    button: PointerEventButton::Left,
+                });
+                app.window().with_winit_window(|w| {
+                    let _ = w.drag_resize_window(ResizeDirection::SouthEast);
+                });
+            }
+        });
     });
 
     let weak = app.as_weak();
     app.on_pip_drag_start(move || {
-        use slint::winit_030::WinitWindowAccessor;
-        if let Some(app) = weak.upgrade() {
-            app.window().with_winit_window(|w| {
-                let _ = w.drag_window();
-            });
-        }
+        let weak = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(app) = weak.upgrade() {
+                let _ = app.window().dispatch_event_with_result(WindowEvent::PointerReleased {
+                    position: slint::LogicalPosition::new(0.0, 0.0),
+                    button: PointerEventButton::Left,
+                });
+                app.window().with_winit_window(|w| {
+                    let _ = w.drag_window();
+                });
+            }
+        });
     });
+
+    let (drop_tx, drop_rx) = std::sync::mpsc::channel::<String>();
+    {
+        use slint::winit_030::{winit::event::WindowEvent as WinitEvent, EventResult, WinitWindowAccessor};
+        let tx = drop_tx.clone();
+        app.window().on_winit_window_event(move |_w, event| {
+            if let WinitEvent::DroppedFile(path) = event {
+                let s = path.to_string_lossy().into_owned();
+                if !s.is_empty() {
+                    let _ = tx.send(s);
+                }
+                return EventResult::PreventDefault;
+            }
+            EventResult::Propagate
+        });
+    }
 
     let (pv, p, weak, ptl) = (preview.clone(), player.clone(), app.as_weak(), preview_text_last.clone());
     app.on_hover(move |x| {
@@ -1798,6 +2135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut ended = false;
     let mut consecutive_errors = 0usize;
     let mut last_vr_saved = (0i32, 0i32, 0i32);
+    let mut last_vr_saved_path = String::new();
     let mut hook_state = vr_shader::HookState::default();
     let mut last_tracks_sig = String::new();
     let mut last_mpv_pl_count = 0usize;
@@ -2081,6 +2419,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_time_text(time_text.into());
                 }
             }
+            if ticks % 15 == 0 {
+                let buf = active.number("demuxer-cache-duration").max(0.0) as f32;
+                if (buf - app.get_buffered()).abs() > 0.25 {
+                    app.set_buffered(buf);
+                }
+            }
             let title_now = active.text("media-title");
             if title_now != last_media {
                 last_media = title_now.clone();
@@ -2175,6 +2519,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        if let Some(err) = crate::record::take_error() {
+            *tst_hud.borrow_mut() = Some((err, Instant::now()));
+        }
+
         // Active status badges
         match *rec_clock.borrow() {
             Some(started) if crate::record::is_recording() => {
@@ -2209,9 +2557,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Auto-save per-video VR settings when changed manually
         let vr_now = (app.get_projection(), app.get_layout(), app.get_output());
-        if vr_now != last_vr_saved && !cur_path.is_empty() {
-            last_vr_saved = vr_now;
-            l.borrow_mut().set_vr_pref(&cur_path, vr_now.0, vr_now.1, vr_now.2);
+        if vr_now.0 != 0 && (app.get_cur_extend() != "none" || app.get_cur_crop() != "none") {
+            let vs_b = vs.borrow();
+            let gl_p = p.borrow();
+            let active = vs_b.player().unwrap_or(&gl_p);
+            active.command(&["set", "vf", ""]);
+            app.set_cur_extend("none".into());
+            app.set_cur_crop("none".into());
+            *tst_hud.borrow_mut() = Some(("Cleared Extend/Crop filter for VR playback".to_string(), Instant::now()));
+        }
+        if !cur_path.is_empty() {
+            if cur_path != last_vr_saved_path {
+                // File just changed: sync baseline without writing to vr_prefs,
+                // so the previous file's VR mode never poisons the new file.
+                last_vr_saved_path = cur_path.clone();
+                last_vr_saved = vr_now;
+            } else if vr_now != last_vr_saved {
+                last_vr_saved = vr_now;
+                l.borrow_mut().set_vr_pref(&cur_path, vr_now.0, vr_now.1, vr_now.2);
+            }
         }
 
         // Auto-expiring toast pill (2.2s)
@@ -2231,8 +2595,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // Auto-hide fullscreen playback bar + seekbar + cursor after 2.5s idle
-        let hud_vis = !app.get_full() || act.borrow().elapsed().as_millis() < 2500;
+        // Auto-hide top & bottom bars after 2.5s idle during active playback
+        // (always visible when stopped/welcome, paused, hovering a bar, or an overlay is open).
+        let hud_vis = app.get_media().is_empty()
+            || app.get_overlay_open()
+            || app.get_paused()
+            || app.get_bar_hover()
+            || act.borrow().elapsed().as_millis() < 2500;
         if hud_vis != app.get_hud_visible() {
             app.set_hud_visible(hud_vis);
         }
@@ -2364,6 +2733,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         } else if eof && !ended {
+            if pr.borrow().keep_history && duration > 0.0 && !cur_path.is_empty() {
+                l.borrow_mut().remember_with_duration(duration, duration);
+            }
             let next = l.borrow().neighbour(1).or_else(|| {
                 if app.get_repeat_mode() == 2 {
                     l.borrow().playlist.first().cloned()
@@ -2372,6 +2744,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
             if let Some(path) = next { o(path, Some(0.0)); }
+        }
+        if ticks % 300 == 0 && pr.borrow().keep_history && !cur_paused && cur_pos > 1.0 && duration > 0.0 && !cur_path.is_empty() {
+            l.borrow_mut().remember_with_duration(cur_pos, duration);
         }
         ended = eof;
         // Debounced filter rebuild (120 ms after last keystroke).
@@ -2392,6 +2767,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let active = v.player().unwrap_or(&gl_p);
                 active.command(&["seek", &target.to_string(), "absolute"]);
             }
+        }
+        while let Ok(path) = drop_rx.try_recv() {
+            o(path, None);
         }
         // Background library scan results.
         while let Ok((kind, entries)) = libscan_rx.try_recv() {
@@ -2507,8 +2885,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lib.borrow_mut().history_clear();
     } else {
         let p = player.borrow();
-        lib.borrow_mut().remember_with_duration(p.number("time-pos"), p.number("duration"));
+        if prefs.borrow().keep_history {
+            lib.borrow_mut().remember_with_duration(p.number("time-pos"), p.number("duration"));
+        }
     }
+    // Auto-clear active playlist queue on every exit; use Import/Export .m3u8 for saved playlists.
+    lib.borrow_mut().playlist_clear();
     Ok(())
 }
 

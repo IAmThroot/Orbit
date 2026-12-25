@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, Slider, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, Slider, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme, SettingRow, NavItem } from "theme.slint";
 
 export component SettingsWindow inherits Window {
@@ -72,7 +72,10 @@ export component SettingsWindow inherits Window {
     in property <[string]> shortcut-keys;
 
     callback action(string);
+    in property <string> diagnostics-text;
+    in property <string> console-log-text;
     callback setting-changed(string, int);
+    callback refresh-diagnostics();
     callback shortcut-edited(string, string);
     callback shortcut-reset();
     callback stream-opt-edited(string, string);
@@ -102,10 +105,12 @@ export component SettingsWindow inherits Window {
                             Text { text: "Settings"; font-size: 16px; font-weight: 700; height: 28px; vertical-alignment: center; }
                             NavItem { text: "General & Appearance"; has-icon: true; icon: @image-url("../assets/icons/ui/theme.svg"); active: root.settings-page == 0; clicked => { root.settings-page = 0; } }
                             NavItem { text: "Video & Hardware"; has-icon: true; icon: @image-url("../assets/icons/ui/hardware.svg"); active: root.settings-page == 1; clicked => { root.settings-page = 1; } }
-                            NavItem { text: "VR Projections"; has-icon: true; icon: @image-url("../assets/icons/ui/vr-headset.svg"); active: root.settings-page == 2; clicked => { root.settings-page = 2; } }
-                            NavItem { text: "Audio & Sync"; has-icon: true; icon: @image-url("../assets/icons/ui/audio.svg"); active: root.settings-page == 3; clicked => { root.settings-page = 3; } }
-                            NavItem { text: "Capture & Casting"; has-icon: true; icon: @image-url("../assets/icons/ui/capture.svg"); active: root.settings-page == 4; clicked => { root.settings-page = 4; } }
-                            NavItem { text: "Shortcuts"; has-icon: true; icon: @image-url("../assets/icons/ui/keyboard.svg"); active: root.settings-page == 5; clicked => { root.settings-page = 5; } }
+                            NavItem { text: "Subtitles"; has-icon: true; icon: @image-url("../assets/icons/ui/subtitles.svg"); active: root.settings-page == 2; clicked => { root.settings-page = 2; } }
+                            NavItem { text: "VR Projections"; has-icon: true; icon: @image-url("../assets/icons/ui/vr-headset.svg"); active: root.settings-page == 3; clicked => { root.settings-page = 3; } }
+                            NavItem { text: "Audio & Sync"; has-icon: true; icon: @image-url("../assets/icons/ui/audio.svg"); active: root.settings-page == 4; clicked => { root.settings-page = 4; } }
+                            NavItem { text: "Capture & Network"; has-icon: true; icon: @image-url("../assets/icons/ui/capture.svg"); active: root.settings-page == 5; clicked => { root.settings-page = 5; } }
+                            NavItem { text: "Shortcuts"; has-icon: true; icon: @image-url("../assets/icons/ui/keyboard.svg"); active: root.settings-page == 6; clicked => { root.settings-page = 6; } }
+                            NavItem { text: "Advanced & Diagnostics"; has-icon: true; icon: @image-url("../assets/icons/ui/info.svg"); active: root.settings-page == 7; clicked => { root.settings-page = 7; root.refresh-diagnostics(); } }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }
@@ -146,6 +151,11 @@ export component SettingsWindow inherits Window {
                                     SettingRow { label: "Brightness"; model: root.bright-opts; current-index <=> root.bright-idx; selected(i) => { root.setting-changed("brightness", i); } }
                                     SettingRow { label: "Contrast"; model: root.contrast-opts; current-index <=> root.contrast-idx; selected(i) => { root.setting-changed("contrast", i); } }
                                     SettingRow { label: "Saturation"; model: root.sat-opts; current-index <=> root.sat-idx; selected(i) => { root.setting-changed("saturation", i); } }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                                if root.settings-page == 2: VerticalLayout {
+                                    spacing: 12px;
+                                    Text { text: "Subtitles"; font-size: 16px; font-weight: 600; }
                                     SettingRow { label: "Subtitle size"; model: root.sub-scale-opts; current-index <=> root.sub-scale-idx; selected(i) => { root.setting-changed("sub-scale", i); } }
                                     VerticalLayout {
                                         spacing: 6px;
@@ -168,8 +178,9 @@ export component SettingsWindow inherits Window {
                                     SettingRow { label: "Subtitle font"; model: root.sub-font-opts; current-index <=> root.sub-font-idx; selected(i) => { root.setting-changed("sub-font", i); } }
                                     SettingRow { label: "Subtitle color"; model: root.sub-color-opts; current-index <=> root.sub-color-idx; selected(i) => { root.setting-changed("sub-color", i); } }
                                     SettingRow { label: "Subtitle background"; model: root.sub-bg-opts; current-index <=> root.sub-bg-idx; selected(i) => { root.setting-changed("sub-bg", i); } }
+                                    Rectangle { vertical-stretch: 1; }
                                 }
-                                if root.settings-page == 2: VerticalLayout {
+                                if root.settings-page == 3: VerticalLayout {
                                     spacing: 12px;
                                     Text { text: "VR Projections"; font-size: 16px; font-weight: 600; }
                                     SettingRow { label: "Default projection"; model: root.default-proj-opts; current-index <=> root.default-proj-idx; selected(i) => { root.setting-changed("default-projection", i); } }
@@ -194,7 +205,7 @@ export component SettingsWindow inherits Window {
                                     }
                                     Rectangle { vertical-stretch: 1; }
                                 }
-                                if root.settings-page == 3: VerticalLayout {
+                                if root.settings-page == 4: VerticalLayout {
                                     spacing: 12px;
                                     Text { text: "Audio & Sync"; font-size: 16px; font-weight: 600; }
                                     SettingRow { label: "Primary audio output"; model: root.audio-dev-opts; current-index <=> root.audio-dev-idx; selected(i) => { root.setting-changed("primary-device", i); } }
@@ -237,9 +248,9 @@ export component SettingsWindow inherits Window {
                                         }
                                     }
                                 }
-                                if root.settings-page == 4: VerticalLayout {
+                                if root.settings-page == 5: VerticalLayout {
                                     spacing: 12px;
-                                    Text { text: "Capture & Casting"; font-size: 16px; font-weight: 600; }
+                                    Text { text: "Capture & Network"; font-size: 16px; font-weight: 600; }
                                     Text { text: "Save folder: " + root.capture-dir-text; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
                                         spacing: 8px;
@@ -269,7 +280,7 @@ export component SettingsWindow inherits Window {
                                         LineEdit { horizontal-stretch: 1; text <=> root.stream-referer; placeholder-text: "https://..."; accepted(v) => { root.stream-opt-edited("stream-referer", v); } }
                                     }
                                 }
-                                if root.settings-page == 5: VerticalLayout {
+                                if root.settings-page == 6: VerticalLayout {
                                     spacing: 8px;
                                     HorizontalLayout {
                                         Text { text: "Keyboard Shortcuts"; font-size: 16px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
@@ -284,6 +295,43 @@ export component SettingsWindow inherits Window {
                                             text: root.shortcut-keys[i];
                                             accepted(v) => { root.shortcut-edited(id, v); }
                                         }
+                                    }
+                                }
+                                if root.settings-page == 7: VerticalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        Text { text: "Advanced & Diagnostics"; font-size: 16px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Button { text: "Refresh"; clicked => { root.refresh-diagnostics(); } }
+                                    }
+                                    HorizontalLayout {
+                                        Text { text: "Media Info & Diagnostics"; font-size: 13px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Button {
+                                            text: "Copy Diagnostics";
+                                            clicked => {
+                                                diag-box.select-all();
+                                                diag-box.copy();
+                                            }
+                                        }
+                                    }
+                                    diag-box := TextEdit {
+                                        height: 135px;
+                                        read-only: true;
+                                        text: root.diagnostics-text;
+                                    }
+                                    HorizontalLayout {
+                                        Text { text: "Console Log (System Info + Warnings)"; font-size: 13px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Button {
+                                            text: "Copy Log";
+                                            clicked => {
+                                                log-box.select-all();
+                                                log-box.copy();
+                                            }
+                                        }
+                                    }
+                                    log-box := TextEdit {
+                                        height: 185px;
+                                        read-only: true;
+                                        text: root.console-log-text;
                                     }
                                 }
                             }
